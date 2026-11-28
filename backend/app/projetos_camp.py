@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import auth
+from . import projetos_camp_guia as guia_mod
 from .config import settings
 from .db import connect
 from .log_tecnico import registrar
@@ -334,8 +335,9 @@ def _texto_evento(tipo: str, d: dict) -> str:
         "receita_criada": "Entrada lançada", "receita_apagada": "Entrada apagada", "despesa_ligada": "Despesa ligada ao projeto",
         "despesa_desligada": "Despesa tirada do projeto", "patrocinio_ligado": "Patrocínio ligado ao projeto", "patrocinio_desligado": "Patrocínio tirado do projeto",
         "arquivo_adicionado": "Documento adicionado", "arquivo_tirado": "Documento tirado",
+        "guia_marcado": "Guia da fase", "captacao_potencial": "Captação", "captacao_tirado": "Patrocinador em potencial tirado da lista",
     }.get(tipo, tipo.replace("_", " ").capitalize())
-    extra = d.get("nome") or d.get("o_que") or d.get("texto") or d.get("descricao") or d.get("resumo") or ""
+    extra = d.get("nome") or d.get("o_que") or d.get("texto") or d.get("descricao") or d.get("resumo") or d.get("item") or d.get("empresa") or ""
     if d.get("situacao"):
         extra = (extra + " · " if extra else "") + SIT_TAREFA.get(d["situacao"], SITUACOES.get(d["situacao"], d["situacao"]))
     if d.get("campos"):
@@ -484,15 +486,28 @@ def detalhe(con, pid: int, usuario: str) -> dict:
     dados = {k: (p[k] if p[k] is not None else "") for k in p.keys()}
     dados.update({"tipo_nome": TIPOS.get(p["tipo"], p["tipo"]), "situacao_nome": SITUACOES.get(p["situacao"], p["situacao"]), "conta_nome": _conta_nome(con, p["conta_id"])})
     dados["equipe"] = _equipe(p)
-    return {"projeto": dados, "objetivos": ob, "etapas": et, "tarefas": ta, "progresso": progresso(et, ta, ob),
-            "prazos": _prazos(p, et, ta, ref), "a_preencher": a_preencher(p), "alertas": alertas_projeto(con, p, et, ta, orc, desp, ref),
+    obrig = _obrigacoes(con, pid)
+    prazos = _prazos(p, et, ta, ref)
+    falta = a_preencher(p)
+    cap = guia_mod.captacao(con, p, orc["total"]["previsto"], pat, rec, ref)
+    gu = guia_mod.guia(con, p, cap, obrig)
+    fs = guia_mod.fases(p, et)
+    dados["fase"] = fs["atual"]
+    proximos = guia_mod.proximos_passos(p, fs["atual"], falta, prazos, gu, cap, ref)
+    return {"projeto": dados, "fases": fs, "guia": gu, "captacao": cap, "proximos": proximos,
+            "campos_info": guia_mod.CAMPOS, "campo_de_falta": guia_mod.CAMPO_DE_FALTA, "links": _links(con), "objetivos": ob, "etapas": et, "tarefas": ta, "progresso": progresso(et, ta, ob),
+            "prazos": prazos, "a_preencher": falta, "alertas": alertas_projeto(con, p, et, ta, orc, desp, ref),
             "orcamento": orc, "financeiro": {"despesas": desp, "receitas": rec, "patrocinios": pat, "notas": notas,
                                              "total_receitas": total_rec, "total_despesas": total_desp, "saldo": _r2(total_rec - total_desp),
                                              "texto": f"Entradas {br(total_rec)} · saídas {br(total_desp)}"},
-            "obrigacoes": _obrigacoes(con, pid), "proposta": completar_proposta(con, pid, False, "") if p["tipo"] == "rouanet" else None,
+            "obrigacoes": obrig, "proposta": completar_proposta(con, pid, False, "") if p["tipo"] == "rouanet" else None,
             "arquivos": _arquivos(con, pid), "historico": historico(con, pid), "mudancas": mudancas(con, pid, usuario),
             "visto_em": _visto(con, usuario, pid), "hoje": ref.isoformat(),
             "opcoes": {"tipos": TIPOS, "situacoes": SITUACOES, "sit_tarefa": SIT_TAREFA, "tipos_arquivo": TIPOS_ARQUIVO, "contas": _contas(con)}}
+
+
+def _links(con) -> dict:
+    return {"norma": _cfg(con, "projetos_camp.link_norma", ""), "salic": _cfg(con, "projetos_camp.link_salic", "https://salic.cultura.gov.br")}
 
 
 def _contas(con) -> list[dict]:
@@ -724,6 +739,7 @@ class MudarProjeto(BaseModel):
     locais: str | None = None
     conta_id: int | None = None
     sem_conta: bool = False
+    fase: str | None = None
 
 
 @router.get("")
@@ -811,6 +827,30 @@ def obrigacao_mudar(pid: int, oid: int, b: Obrigacao, u: dict = Depends(auth.exi
 class Email(BaseModel):
     para: str = ""
     hora: int = 8
+
+
+class Links(BaseModel):
+    norma: str | None = None
+    salic: str | None = None
+
+
+@router.put("/links")
+def mudar_links(b: Links, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Links que o guia das fases usa: a Instrução Normativa vigente e o SALIC (só http/https)."""
+    con = connect()
+    try:
+        for k, v in (("norma", b.norma), ("salic", b.salic)):
+            if v is None:
+                continue
+            v = _txt(v, 500)
+            if v and not re.match(r"^https?://", v, re.I):
+                raise HTTPException(400, "O link precisa começar com http:// ou https://")
+            con.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,?,0) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+                        (f"projetos_camp.link_{k}", v, f"Projetos da CAMP: link ({k})"))
+        con.commit()
+        return _links(con)
+    finally:
+        con.close()
 
 
 @router.put("/email")
@@ -920,7 +960,17 @@ def mudar(pid: int, b: MudarProjeto, u: dict = Depends(auth.exige("admin"))) -> 
             if b.situacao not in SITUACOES:
                 raise HTTPException(400, "Situação inválida")
             v["situacao"] = b.situacao
+            if b.fase is None:
+                v["fase"] = None        # a fase volta a seguir a situação escolhida
             v["arquivado_em"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S") if b.situacao == "arquivado" else None
+        if b.fase is not None:
+            if b.fase not in guia_mod.chaves_fase():
+                raise HTTPException(400, "Fase inválida")
+            v["fase"] = b.fase
+            sit = {"proposta": "planejamento", "admissibilidade": "planejamento", "captacao": "captacao", "execucao": "execucao",
+                   "prestacao": "prestacao", "encerrado": "concluido"}[b.fase]
+            if b.situacao is None and p["situacao"] != "arquivado":
+                v["situacao"] = sit
         if b.codigo_externo is not None:
             cod = _txt(b.codigo_externo, 60) or None
             if cod and con.execute("SELECT 1 FROM projeto_camp WHERE codigo_externo=? AND id<>?", (cod, pid)).fetchone():
@@ -949,7 +999,7 @@ def mudar(pid: int, b: MudarProjeto, u: dict = Depends(auth.exige("admin"))) -> 
             nomes = {"nome": "nome", "tipo": "tipo", "situacao": "situação", "codigo_externo": "código", "responsavel": "responsável",
                      "objetivo_geral": "objetivo geral", "resumo": "resumo", "inicio": "início", "fim": "fim", "prazo_captacao": "prazo de captação",
                      "prazo_execucao": "fim da execução", "prazo_prestacao": "prestação de contas", "conta_id": "conta",
-                     "inicio_execucao": "início da execução", "locais": "locais"}
+                     "inicio_execucao": "início da execução", "locais": "locais", "fase": "fase"}
             _ev(con, pid, "dados_alterados", _ator(u), {"campos": [nomes.get(k, k) for k in mudou], **({"situacao": v["situacao"]} if "situacao" in mudou else {})})
         con.commit()
         return detalhe(con, pid, _ator(u))
@@ -1454,6 +1504,146 @@ def arquivo_tirar(pid: int, aid: int, u: dict = Depends(auth.exige("admin"))) ->
             raise HTTPException(404, "Documento não encontrado")
         con.execute("UPDATE projeto_camp_arquivo SET apagado_em=datetime('now'), apagado_por=? WHERE id=?", (_ator(u), aid))
         _ev(con, pid, "arquivo_tirado", _ator(u), {"nome": r[0]})
+        con.commit()
+        return detalhe(con, pid, _ator(u))
+    finally:
+        con.close()
+
+
+# guia das fases ---------------------------------------------------------------------------------------------
+class GuiaItem(BaseModel):
+    situacao: str | None = None
+    criar_tarefa: bool = False
+
+
+@router.put("/{pid}/guia/{chave}")
+def guia_marcar(pid: int, chave: str, b: GuiaItem, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Marca um item do guia (feito / não se aplica / a fazer) e, se pedido, cria a tarefa dele no cronograma."""
+    con = connect()
+    try:
+        _projeto_row(con, pid)
+        itens = {it["chave"]: (f, it) for f in guia_mod.carregar_guia()["fases"] for it in f.get("itens", [])}
+        if chave not in itens:
+            raise HTTPException(404, "Item do guia não existe")
+        fase, it = itens[chave]
+        atual = con.execute("SELECT * FROM projeto_camp_guia WHERE projeto_id=? AND chave=?", (pid, chave)).fetchone()
+        sit = b.situacao or (atual["situacao"] if atual else "a_fazer")
+        if sit not in guia_mod.SIT_GUIA:
+            raise HTTPException(400, "Situação inválida")
+        tarefa = atual["tarefa_id"] if atual else None
+        if b.criar_tarefa and not tarefa:
+            cur = con.execute("INSERT INTO projeto_camp_tarefa (projeto_id, o_que, situacao, nota, criado_por) VALUES (?,?,?,?,?)",
+                              (pid, _txt(it["titulo"], 300), "a_fazer", _txt(f"Do guia da fase {fase['nome']}. {it.get('explicacao', '')}", 1000), _ator(u)))
+            tarefa = cur.lastrowid
+            _ev(con, pid, "tarefa_criada", _ator(u), {"o_que": it["titulo"]})
+        con.execute("INSERT INTO projeto_camp_guia (projeto_id, chave, situacao, tarefa_id, alterado_por, alterado_em) VALUES (?,?,?,?,?,datetime('now')) "
+                    "ON CONFLICT(projeto_id, chave) DO UPDATE SET situacao=excluded.situacao, tarefa_id=excluded.tarefa_id, alterado_por=excluded.alterado_por, "
+                    "alterado_em=excluded.alterado_em", (pid, chave, sit, tarefa, _ator(u)))
+        if not atual or atual["situacao"] != sit:
+            _ev(con, pid, "guia_marcado", _ator(u), {"item": it["titulo"], "situacao": guia_mod.SIT_GUIA[sit]})
+        con.commit()
+        return detalhe(con, pid, _ator(u))
+    finally:
+        con.close()
+
+
+# captação: patrocinadores em potencial ----------------------------------------------------------------------
+class Potencial(BaseModel):
+    empresa: str | None = None
+    contato: str | None = None
+    situacao: str | None = None
+    valor_previsto: float | None = None
+    valor_confirmado: float | None = None
+    valor_recebido: float | None = None
+    proximo_passo: str | None = None
+    proximo_em: str | None = None
+    nota: str | None = None
+
+
+def _valor(v, campo: str):
+    if v is None:
+        return None
+    try:
+        f = round(float(v), 2)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"{campo}: valor inválido")
+    if f < 0:
+        raise HTTPException(400, f"{campo}: o valor não pode ser negativo")
+    return f
+
+
+def _potencial_campos(b: Potencial, novo: bool) -> dict:
+    v: dict = {}
+    if b.empresa is not None or novo:
+        nome = _txt(b.empresa, 200)
+        if not nome:
+            raise HTTPException(400, "Diga o nome da empresa ou da pessoa.")
+        v["empresa"] = nome
+    if b.contato is not None:
+        v["contato"] = _txt(b.contato, 120) or None
+    if b.situacao is not None:
+        if b.situacao not in guia_mod.SIT_CAPTACAO:
+            raise HTTPException(400, "Situação inválida")
+        v["situacao"] = b.situacao
+    for k, rot in (("valor_previsto", "Valor previsto"), ("valor_confirmado", "Valor confirmado"), ("valor_recebido", "Valor recebido")):
+        if getattr(b, k) is not None:
+            v[k] = _valor(getattr(b, k), rot)
+    if b.proximo_passo is not None:
+        v["proximo_passo"] = _txt(b.proximo_passo, 200) or None
+    if b.proximo_em is not None:
+        v["proximo_em"] = _data(b.proximo_em, "Data do próximo passo")
+    if b.nota is not None:
+        v["nota"] = _txt_longo(b.nota, 1000) or None
+    return v
+
+
+@router.post("/{pid}/captacao")
+def potencial_criar(pid: int, b: Potencial, u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        _projeto_row(con, pid)
+        v = _potencial_campos(b, True)
+        v.setdefault("situacao", "a_contatar")
+        v.update({"projeto_id": pid, "criado_por": _ator(u)})
+        con.execute(f"INSERT INTO projeto_camp_captacao ({', '.join(v)}) VALUES ({', '.join('?' for _ in v)})", tuple(v.values()))
+        _ev(con, pid, "captacao_potencial", _ator(u), {"empresa": v["empresa"], "situacao": guia_mod.SIT_CAPTACAO[v["situacao"]]})
+        con.commit()
+        return detalhe(con, pid, _ator(u))
+    finally:
+        con.close()
+
+
+@router.put("/{pid}/captacao/{cid}")
+def potencial_mudar(pid: int, cid: int, b: Potencial, u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        r = con.execute("SELECT * FROM projeto_camp_captacao WHERE id=? AND projeto_id=? AND apagado_em IS NULL", (cid, pid)).fetchone()
+        if not r:
+            raise HTTPException(404, "Patrocinador em potencial não encontrado")
+        v = _potencial_campos(b, False)
+        if v.get("situacao") == "recebido" and v.get("valor_recebido") is None and r["valor_recebido"] is None:
+            base = v.get("valor_confirmado", r["valor_confirmado"])
+            if base is not None:
+                v["valor_recebido"] = base       # recebido sem valor: o confirmado
+        if v:
+            con.execute(f"UPDATE projeto_camp_captacao SET {', '.join(k + '=?' for k in v)}, alterado_em=datetime('now') WHERE id=?", (*v.values(), cid))
+            if "situacao" in v and v["situacao"] != r["situacao"]:
+                _ev(con, pid, "captacao_potencial", _ator(u), {"empresa": v.get("empresa", r["empresa"]), "situacao": guia_mod.SIT_CAPTACAO[v["situacao"]]})
+        con.commit()
+        return detalhe(con, pid, _ator(u))
+    finally:
+        con.close()
+
+
+@router.delete("/{pid}/captacao/{cid}")
+def potencial_apagar(pid: int, cid: int, u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        r = con.execute("SELECT empresa FROM projeto_camp_captacao WHERE id=? AND projeto_id=? AND apagado_em IS NULL", (cid, pid)).fetchone()
+        if not r:
+            raise HTTPException(404, "Patrocinador em potencial não encontrado")
+        con.execute("UPDATE projeto_camp_captacao SET apagado_em=datetime('now') WHERE id=?", (cid,))
+        _ev(con, pid, "captacao_tirado", _ator(u), {"empresa": r["empresa"]})
         con.commit()
         return detalhe(con, pid, _ator(u))
     finally:

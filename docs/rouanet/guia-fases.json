@@ -1,0 +1,82 @@
+{
+  "versao": 1,
+  "atualizado_em": "2026-11-28",
+  "nota": "Guia prático das fases de um projeto da Lei Rouanet, para a equipe da CAMP. Não substitui a norma: onde há regra (percentuais, prazos, prestação de contas), o item manda conferir na Instrução Normativa vigente e no SALIC. Rafael pode editar este arquivo; a chave de cada item não deve mudar depois de usada (é por ela que o painel lembra o que foi marcado).",
+  "fases": [
+    {
+      "chave": "proposta",
+      "nome": "Proposta",
+      "situacao": "planejamento",
+      "marco": "proposta enviada",
+      "resumo": "A proposta é escrita e enviada no SALIC, com orçamento por item e os documentos pedidos.",
+      "itens": [
+        {"chave": "proposta_salic", "titulo": "Cadastrar e enviar a proposta no SALIC", "explicacao": "A proposta com objetivos, etapas, orçamento por item e plano de distribuição é feita no SALIC.", "onde": {"tipo": "link_salic", "rotulo": "Abrir o SALIC"}},
+        {"chave": "proposta_documentos", "titulo": "Anexar os documentos da proposta", "explicacao": "Autorizações de direitos autorais, termos de anuência e o que mais o SALIC pedir. Guarde uma cópia em Documentos.", "onde": {"tipo": "aba", "alvo": "documentos", "rotulo": "Documentos do projeto"}},
+        {"chave": "proposta_orcamento", "titulo": "Conferir o orçamento por item", "explicacao": "A planilha do SALIC é a base de tudo o que se gasta depois. Confira se está igual à aprovada.", "onde": {"tipo": "aba", "alvo": "orcamento", "rotulo": "Orçamento"}}
+      ]
+    },
+    {
+      "chave": "admissibilidade",
+      "nome": "Admissibilidade e enquadramento",
+      "situacao": "planejamento",
+      "marco": "enquadramento",
+      "resumo": "O Ministério analisa a proposta, pode pedir ajustes (diligências) e define o enquadramento.",
+      "itens": [
+        {"chave": "adm_diligencias", "titulo": "Acompanhar e responder as diligências", "explicacao": "Quando o Ministério pede ajuste ou informação, a resposta é feita no SALIC, dentro do prazo indicado na própria diligência.", "onde": {"tipo": "link_salic", "rotulo": "Abrir o SALIC"}, "confira": true},
+        {"chave": "adm_enquadramento", "titulo": "Registrar o enquadramento", "explicacao": "O artigo da lei em que o projeto foi enquadrado aparece no SALIC. Anote aqui para ficar à mão.", "onde": {"tipo": "editar", "rotulo": "Editar dados"}},
+        {"chave": "adm_portaria", "titulo": "Guardar a publicação que autoriza a captação", "explicacao": "Quando a autorização para captar for publicada, anexe em Documentos e preencha o prazo de captação.", "onde": {"tipo": "campo", "alvo": "prazo_captacao", "rotulo": "Preencher o prazo de captação"}, "confira": true}
+      ]
+    },
+    {
+      "chave": "captacao",
+      "nome": "Captação",
+      "situacao": "captacao",
+      "resumo": "A CAMP busca empresas e pessoas que apoiem o projeto com o imposto que pagariam. Cada aporte é registrado.",
+      "itens": [
+        {"chave": "cap_prazo", "titulo": "Preencher o prazo de captação", "explicacao": "Com o prazo preenchido, o painel avisa 30 dias antes de vencer.", "onde": {"tipo": "campo", "alvo": "prazo_captacao", "rotulo": "Preencher o prazo"}},
+        {"chave": "cap_conta", "titulo": "Cadastrar a conta do projeto no Financeiro", "explicacao": "Os aportes entram na conta específica do projeto no banco indicado pelo Ministério. Com ela no Financeiro, entradas e despesas aparecem aqui sozinhas.", "onde": {"tipo": "rota", "alvo": "financeiro/projeto", "rotulo": "Abrir o Financeiro"}, "confira": true},
+        {"chave": "cap_lista", "titulo": "Montar a lista de patrocinadores em potencial", "explicacao": "Empresas e pessoas que podem apoiar. Anote com quem conversar, quanto pode vir e o próximo passo com cada uma.", "onde": {"tipo": "captacao", "rotulo": "Adicionar patrocinador"}},
+        {"chave": "cap_apresentacao", "titulo": "Preparar a apresentação do projeto para patrocinadores", "explicacao": "Um material curto: o que é o projeto, o que entrega, as contrapartidas e como apoiar. Guarde em Documentos.", "onde": {"tipo": "aba", "alvo": "documentos", "rotulo": "Documentos do projeto"}},
+        {"chave": "cap_recibo", "titulo": "Registrar cada aporte e emitir o recibo", "explicacao": "Para cada apoio recebido, o recibo do incentivador é emitido conforme a norma e o aporte é registrado no projeto.", "onde": {"tipo": "captacao", "rotulo": "Registrar aporte"}, "confira": true},
+        {"chave": "cap_liberacao", "titulo": "Acompanhar quando a captação libera a execução", "explicacao": "A movimentação da conta e o início da execução dependem de quanto foi captado, conforme as regras vigentes.", "onde": {"tipo": "norma", "rotulo": "Conferir na norma"}, "confira": true},
+        {"chave": "cap_prorrogacao", "titulo": "Pedir prorrogação do prazo, se for preciso", "explicacao": "Se a captação não fechar a tempo, o pedido de prorrogação é feito no SALIC antes do prazo vencer.", "onde": {"tipo": "link_salic", "rotulo": "Abrir o SALIC"}, "confira": true}
+      ]
+    },
+    {
+      "chave": "execucao",
+      "nome": "Execução",
+      "situacao": "execucao",
+      "resumo": "O projeto acontece: contratações, produção, lançamentos e contrapartidas, com todo gasto comprovado.",
+      "itens": [
+        {"chave": "exe_inicio", "titulo": "Preencher a data de início da execução", "explicacao": "Com ela, as etapas do cronograma ganham datas e o painel passa a avisar os prazos.", "onde": {"tipo": "campo", "alvo": "inicio_execucao", "rotulo": "Preencher o início"}},
+        {"chave": "exe_despesas", "titulo": "Pagar tudo pela conta do projeto, com nota fiscal ou recibo", "explicacao": "Cada despesa precisa do comprovante anexado e do item do orçamento a que pertence.", "onde": {"tipo": "aba", "alvo": "financeiro", "rotulo": "Financeiro do projeto"}, "confira": true},
+        {"chave": "exe_cronograma", "titulo": "Seguir o cronograma e marcar o que foi feito", "explicacao": "Etapas e tarefas com responsável e prazo. O painel avisa o que atrasar.", "onde": {"tipo": "aba", "alvo": "cronograma", "rotulo": "Cronograma"}},
+        {"chave": "exe_obrigacoes", "titulo": "Cumprir as obrigações da proposta", "explicacao": "Acessibilidade, distribuição gratuita, preço popular e contrapartidas: marque cada uma quando cumprida e guarde a prova.", "onde": {"tipo": "obrigacoes", "rotulo": "Ver as obrigações"}},
+        {"chave": "exe_marcas", "titulo": "Usar as marcas obrigatórias nas peças", "explicacao": "Livro, convites e divulgação levam as marcas exigidas, conforme o manual vigente.", "onde": {"tipo": "norma", "rotulo": "Conferir na norma"}, "confira": true},
+        {"chave": "exe_remanejamento", "titulo": "Mudança entre itens do orçamento só dentro das regras", "explicacao": "Se um item custar mais e outro menos, confira antes o que a norma permite e se precisa pedir no SALIC.", "onde": {"tipo": "norma", "rotulo": "Conferir na norma"}, "confira": true},
+        {"chave": "exe_metas", "titulo": "Registrar o avanço das metas", "explicacao": "Exemplares impressos, lançamentos feitos, participantes das oficinas: o número de cada meta.", "onde": {"tipo": "metas", "rotulo": "Ver as metas"}}
+      ]
+    },
+    {
+      "chave": "prestacao",
+      "nome": "Prestação de contas",
+      "situacao": "prestacao",
+      "resumo": "A CAMP mostra ao Ministério o que foi feito e como o dinheiro foi gasto.",
+      "itens": [
+        {"chave": "pre_prazo", "titulo": "Preencher o prazo da prestação de contas", "explicacao": "Com o prazo preenchido, o painel avisa antes de vencer.", "onde": {"tipo": "campo", "alvo": "prazo_prestacao", "rotulo": "Preencher o prazo"}, "confira": true},
+        {"chave": "pre_comprovantes", "titulo": "Reunir os comprovantes por item do orçamento", "explicacao": "O Financeiro exporta os comprovantes do período em um arquivo só.", "onde": {"tipo": "rota", "alvo": "financeiro/despesas", "rotulo": "Abrir as despesas"}},
+        {"chave": "pre_relatorio", "titulo": "Escrever o relatório de cumprimento do objeto", "explicacao": "O que foi entregue, com fotos, listas de presença e exemplares. Guarde em Documentos.", "onde": {"tipo": "aba", "alvo": "documentos", "rotulo": "Documentos do projeto"}},
+        {"chave": "pre_envio", "titulo": "Enviar a prestação de contas no SALIC", "explicacao": "O envio e o formato seguem a norma vigente.", "onde": {"tipo": "link_salic", "rotulo": "Abrir o SALIC"}, "confira": true}
+      ]
+    },
+    {
+      "chave": "encerrado",
+      "nome": "Encerrado",
+      "situacao": "concluido",
+      "resumo": "Prestação de contas aprovada. Documentos guardados.",
+      "itens": [
+        {"chave": "enc_guardar", "titulo": "Guardar todos os documentos do projeto", "explicacao": "A guarda dos documentos segue o prazo da norma.", "onde": {"tipo": "aba", "alvo": "documentos", "rotulo": "Documentos do projeto"}, "confira": true}
+      ]
+    }
+  ]
+}
