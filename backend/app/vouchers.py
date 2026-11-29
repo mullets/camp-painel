@@ -1,4 +1,4 @@
-"""Vouchers de desconto (CAMP-VOUCHER, 29/11/2026; contrato 1.40).
+"""Vouchers de desconto (CAMP-VOUCHER, 29/11/2026; contrato 1.41).
 
 Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima atividade nossa. Cria um código de desconto único pra cada
 um, válido somente uma vez. Um painel de vouchers de desconto onde colocamos a % de desconto e o porquê. Esse é 'resposta visita João
@@ -42,7 +42,7 @@ ONDE = {"ingressos": "ingressos das visitas guiadas", "todas": "todas as ativida
 ONDE_EMAIL = {"ingressos": "visitas guiadas da CAMP, com ingresso comprado no site",
               "todas": "visitas, cursos e outras atividades pagas da CAMP"}
 ROTA = "/wp-json/camp/v1/painel/vouchers"
-SITE_ANTIGO = "O site ainda não aceita códigos de desconto: avise quem cuida do site (plugin da CAMP 1.55.0 ou mais novo)."
+SITE_ANTIGO = "O site ainda não aceita códigos de desconto: avise quem cuida do site (plugin da CAMP 1.56.0 ou mais novo)."
 
 
 # ---------------------------------------------------------------- códigos
@@ -218,7 +218,7 @@ def _campanha_pesquisa(con) -> dict | None:
     slug = _cfg(con, "vouchers.campanha_pesquisa", "pesquisa-visita-jm")
     try:
         r = con.execute("SELECT * FROM voucher_campanha WHERE slug=?", (slug,)).fetchone()
-    except Exception:  # noqa: BLE001  (banco sem a migração 275)
+    except Exception:  # noqa: BLE001  (banco sem a migração 271)
         return None
     return dict(r) if r and int(r["ativa"]) else None
 
@@ -275,7 +275,7 @@ def anonimizar_por_email(con, email: str) -> int:
     return con.execute("UPDATE voucher_codigo SET email=NULL, nome=NULL WHERE lower(email)=?", (em,)).rowcount
 
 
-# ---------------------------------------------------------------- site (contrato 1.40)
+# ---------------------------------------------------------------- site (contrato 1.41)
 def _wp():
     return __import__("app.wp", fromlist=["WP"]).WP()
 

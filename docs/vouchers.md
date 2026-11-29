@@ -1,4 +1,4 @@
-# Vouchers de desconto (CAMP-VOUCHER, 29/11/2026; contrato 1.40)
+# Vouchers de desconto (CAMP-VOUCHER, 29/11/2026; contrato 1.41)
 
 Pedido do Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima atividade nossa. Cria um código de desconto
 único pra cada um, válido somente uma vez. Um painel de vouchers de desconto onde colocamos a % de desconto e o porquê. Esse é
@@ -9,7 +9,7 @@ Pedido do Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma
 1. **Painel → Público e processos → Vouchers de desconto.** A tela abre pelo botão **Vouchers de desconto** em Ingressos e em
    Cobranças avulsas, e só admin e master veem. Cada campanha tem o porquê, o %, a validade, onde vale, o limite por pessoa, o começo
    do código e se acumula com o desconto de Amigo.
-2. A migração 275 já cria a campanha **"Resposta à pesquisa — visita Residência João Marino"**, que nasce DESLIGADA:
+2. A migração 271 já cria a campanha **"Resposta à pesquisa — visita Residência João Marino"**, que nasce DESLIGADA:
    - 7% de desconto, válido por 180 dias (6 meses) depois de emitido;
    - um código por pessoa;
    - não acumula com o desconto de Amigo (vale o maior).
@@ -22,7 +22,7 @@ Pedido do Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma
 
 ## O que o Rafael precisa configurar
 
-1. **Atualizar o site primeiro** (plugin da CAMP 1.55.0, PR do camp-wordpress). Depois, atualizar o painel.
+1. **Atualizar o site primeiro** (plugin da CAMP 1.56.0, PR do camp-wordpress). Depois, atualizar o painel.
 2. **Criar no Sender o e-mail transacional TR37 "Voucher de desconto"** e colar o ID em **Painel → E-mails → Modelos do Sender →
    TR37**. Sem esse ID o código é emitido do mesmo jeito, mas o e-mail não sai, e a tela mostra "falta o modelo TR37". Depois de
    configurar, use "Mandar e-mail de novo" em cada código que ficou sem e-mail.

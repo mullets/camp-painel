@@ -1,4 +1,4 @@
--- 275 · CAMP-VOUCHER (29/11/2026). Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima atividade nossa. Cria um código
+-- 271 · CAMP-VOUCHER (29/11/2026). Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima atividade nossa. Cria um código
 -- de desconto único pra cada um, válido somente uma vez. Um painel de vouchers de desconto onde colocamos a % de desconto e o porquê."
 -- Campanhas (o porquê e o %) e os códigos emitidos. O código fica aqui (para mostrar e mandar por e-mail); ao site vai só o hash (contrato 1.40).
 -- Idempotente: CREATE IF NOT EXISTS e INSERT OR IGNORE.
@@ -51,7 +51,7 @@ INSERT OR IGNORE INTO voucher_campanha (slug, nome, motivo, motivo_email, pct, v
   ('pesquisa-visita-jm', 'Resposta à pesquisa — visita Residência João Marino',
    'Quem responde a pesquisa de público da visita à Residência João Marino ganha 7% em uma próxima atividade (Rafael, 29/11/2026).',
    'por responder a pesquisa da visita à Residência João Marino',
-   7, 'ingressos', 180, 1, 'CAMP', 0, 0, 'migração 275');
+   7, 'ingressos', 180, 1, 'CAMP', 0, 0, 'migração 271');
 
 INSERT OR IGNORE INTO configuracao (chave, valor, descricao, sensivel) VALUES
   ('vouchers.campanha_pesquisa', 'pesquisa-visita-jm', 'Campanha de voucher dada a quem responde a pesquisa de visita (slug).', 0),

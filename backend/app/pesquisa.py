@@ -1,0 +1,1381 @@
+"""Pesquisa de público e satisfação da visita à Residência João Marino (CAMP-PESQUISA, 29/11/2026).
+
+Rafael: "Faça o painel de pesquisas de satisfação, onde ficam os resultados, gráficos de público etc., bem bom pra relatórios".
+Formulário no Tally (rascunho jePYea; ver docs/pesquisa-visita-tally.md). Como o painel não recebe chamadas de fora:
+- O SITE recebe o webhook do Tally (POST /wp-json/camp/v1/pesquisa/tally; confere a assinatura Tally-Signature com o segredo guardado
+  no site) e guarda cada resposta uma vez só. O painel BUSCA (GET /painel/pesquisas?desde=, contrato 1.40), no coletor
+  (`pesquisa.coleta_min`) e em "Sincronizar agora". O e-mail de quem aceitou receber novidades NÃO vem para cá: fica no site e entra
+  na lista do Sender com a origem "Pesquisa de visita" (chega a Contatos pelo caminho de sempre).
+- Correspondência campo → chave estável (q1, q2_recepcao…): padrão em `pesquisa_mapa_padrao.json` (o formulário criado pela API do Tally),
+  casando pela chave do Tally (aprendida na primeira resposta), pelo texto exato da pergunta ou, nas matrizes, pelo texto da linha.
+  A equipe pode corrigir (tabela pesquisa_mapa) e vê os "campos sem correspondência".
+- CONVITES (Rafael, 29/11/2026): SÓ para quem teve a entrada confirmada na portaria do site, `pesquisa.atraso_min` (120) depois da
+  entrada (hora da pessoa `ingresso_pessoa.entrou_em`; compra sem ingresso por pessoa: `ingresso.entrada_em`, contrato 1.40; sem
+  nenhuma hora de entrada mas com entrada registrada: fim da sessão + 120). Ingresso sem entrada NUNCA recebe. Um convite por
+  ingresso (UNIQUE), um lembrete depois de `pesquisa.lembrete_dias` (3; 0 = sem), quem pediu para sair (contato_descadastro) fica de
+  fora, e o mesmo e-mail não recebe dois convites da mesma sessão. O link é `pesquisa.tally_url` + ?sessao=&convite= (token opaco):
+  nunca e-mail nem nome. Sai SÓ pelo site/Sender (POST /painel/pesquisa/convite; TR35 pesquisa_convite e TR36 pesquisa_lembrete,
+  variáveis {{nome}} {{visita}} {{data_visita}} {{link_pesquisa}} {{desconto}} {{validade_voucher}} {{prazo_resposta}}); sem o modelo,
+  nada sai e a tela diz.
+  DESLIGADO por padrão (`pesquisa.envio_ativo` = 0); "Ver quem receberia" mostra a lista sem mandar.
+- Indicadores (só respostas válidas: sem as de teste e sem a segunda resposta do mesmo convite), comparação com o período anterior e
+  guarda de n pequeno (n < 5: "n insuficiente", nenhum percentual). Relatório para patrocinador: o mesmo painel em página A4.
+- LGPD: só admin e master. Respostas guardadas `pesquisa.retencao_meses` (24); a limpeza simula antes. Nada de dado pessoal no log.
+- Recompensa (vouchers, outro ramo): resposta NOVA e válida com convite ligado a um ingresso chama
+  `vouchers.recompensar_resposta(con, convite, ingresso_id)` SE o módulo existir (nunca levanta; uma por convite).
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import re
+import secrets
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from . import auth
+from .config import settings
+from .db import connect
+from .log_tecnico import registrar
+
+router = APIRouter(prefix="/api/pesquisa", tags=["pesquisa"])
+
+FUSO = ZoneInfo("America/Sao_Paulo")
+ROTA_LISTA = "/wp-json/camp/v1/painel/pesquisas"
+ROTA_CONVITE = "/wp-json/camp/v1/painel/pesquisa/convite"
+ROTA_CONFIG = "/wp-json/camp/v1/painel/pesquisa/config"
+VERSAO_SITE = "1.55.0"
+TEMPLATE = "TR35"                      # pesquisa_convite "Pesquisa de visita — convite"
+TEMPLATE_LEMBRETE = "TR36"             # pesquisa_lembrete "Pesquisa de visita — lembrete" (o TR34 já é do incentivo fiscal)
+CASA = "JM"
+N_MIN = 5                              # abaixo disto: "n insuficiente" (nenhum percentual)
+POR_RODADA = 20                        # convites por volta do coletor (cada escrita no site espera a pausa do portão)
+MAPA_PADRAO = json.loads((Path(__file__).with_name("pesquisa_mapa_padrao.json")).read_text(encoding="utf-8"))
+
+# nomes curtos para gráficos e relatório (o texto inteiro da pergunta fica no título)
+CURTOS = {
+    "q2_recepcao": "Recepção e atendimento", "q2_informacoes": "Clareza das informações", "q2_mediacao": "Mediação",
+    "q2_organizacao": "Organização e duração", "q2_agendamento": "Agendamento e compra", "q2_acesso": "Conforto e acesso",
+    "q2_valor": "Valor do ingresso", "q18_conhecimento": "Ampliou o conhecimento sobre a arquitetura moderna paulista",
+    "q18_preservacao": "Compreensão da importância da preservação", "q18_interesse": "Interesse em conhecer outras obras",
+    "q18_instituicoes": "Papel das instituições culturais na memória",
+}
+TITULOS = {"q6": "Faixa etária", "q8": "Escolaridade", "q10": "Relação com a arquitetura e o patrimônio", "q11": "Frequência de visitas culturais",
+           "q12": "Primeira atividade com a CAMP", "q13": "Como conheceu a CAMP", "q14": "Como soube da visita", "q15": "Principal motivação",
+           "q16": "Atividades de interesse", "q17": "Canais preferidos", "q5": "Dificuldades de acesso ou participação"}
+DISTRIBUICOES = ("q6", "q8", "q10", "q11", "q12", "q15", "q16", "q17")
+ABERTAS = {"q4": "O que mais chamou a atenção", "q20": "O que melhorar", "q5_detalhe": "Dificuldade (detalhe)", "q9": "Área de atuação"}
+SEM_RESPOSTA = {"prefiro não responder"}
+NAO_SE_APLICA = re.compile(r"^\s*n[ãa]o\s+(se\s+aplica|sei\s+avaliar)", re.I)
+UFS = {"AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"}
+NOTA_METODO = ("Pesquisa autorrespondida, enviada por e-mail a quem teve a entrada confirmada na visita. Os resultados descrevem quem "
+               "respondeu e não toda a população de visitantes (quem responde tende a ser quem teve experiência mais marcante). As "
+               "percepções são autorrelatadas e não permitem afirmar causa e efeito. Percentuais calculados sobre quem respondeu a cada "
+               "pergunta (\"Não se aplica\", \"Não sei avaliar\" e \"Prefiro não responder\" ficam fora da base). Com menos de 5 respostas, "
+               "não mostramos percentual (n insuficiente).")
+
+
+# ---------------------------------------------------------------- utilidades
+def _cfg(con, chave: str, padrao: str = "") -> str:
+    r = con.execute("SELECT valor FROM configuracao WHERE chave=?", (chave,)).fetchone()
+    return (r[0] if r and r[0] is not None else padrao) or padrao
+
+
+def _cfg_int(con, chave: str, padrao: int) -> int:
+    try:
+        return int(str(_cfg(con, chave, str(padrao))).strip())
+    except ValueError:
+        return padrao
+
+
+def _estado(con, chave: str, padrao: str = "") -> str:
+    try:
+        r = con.execute("SELECT valor FROM pesquisa_estado WHERE chave=?", (chave,)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 270)
+        return padrao
+    return r[0] if r and r[0] is not None else padrao
+
+
+def _estado_set(con, chave: str, valor: str) -> None:
+    con.execute("INSERT OR REPLACE INTO pesquisa_estado (chave, valor) VALUES (?,?)", (chave, valor))
+
+
+def _agora() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _fmt(d: datetime) -> str:
+    return d.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _utc(v) -> str:
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if d.tzinfo:
+        d = d.astimezone(timezone.utc).replace(tzinfo=None)
+    return _fmt(d)
+
+
+def _dt(s) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(s)) if s else None
+    except ValueError:
+        return None
+
+
+def _txt(v, n: int) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+
+
+def _norm(s) -> str:
+    """Texto para casar perguntas: minúsculas, sem acento, sem o número na frente ("2. "), espaços simples."""
+    t = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"^\s*\d{1,2}\s*[.)\-–]\s*", "", t)
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s/]", " ", t)).strip()
+
+
+def _wp():
+    """Cliente do site (os testes trocam por um falso)."""
+    return __import__("app.wp", fromlist=["WP"]).WP()
+
+
+def _tem_site(con) -> bool:
+    return bool(_cfg(con, "wp.app_password", settings.WP_APP_PASSWORD))
+
+
+def sessao_de(data: str, hora: str) -> str:
+    """JM-AAAAMMDD-HHMM (vai no link e volta como campo escondido)."""
+    return f"{CASA}-{data.replace('-', '')}-{hora.replace(':', '')}"
+
+
+# ---------------------------------------------------------------- perguntas e correspondência
+def perguntas() -> dict:
+    """{chave: {forma, rotulo, curto, opcoes[], pergunta?}} a partir do formulário padrão.
+    forma: escala5 | nps | matriz | escolha | multipla | texto | email | escondido."""
+    out = {}
+    for k, v in MAPA_PADRAO.get("campos", {}).items():
+        t = v.get("tipo")
+        esc = v.get("escala") or []
+        forma = {"LINEAR_SCALE": "nps" if esc and esc[-1] == 10 else "escala5", "MATRIX_ROW": "matriz", "CHECKBOXES": "multipla",
+                 "MULTIPLE_CHOICE": "escolha", "DROPDOWN": "escolha", "TEXTAREA": "texto", "INPUT_TEXT": "texto", "INPUT_EMAIL": "email",
+                 "HIDDEN_FIELD": "escondido"}.get(t, "texto")
+        out[k] = {"forma": forma, "rotulo": v.get("label", k), "curto": CURTOS.get(k) or TITULOS.get(k) or re.sub(r"^\d+\.\s*", "", v.get("label", k)),
+                  "opcoes": list((v.get("opcoes") or {}).keys()), "pergunta": v.get("pergunta", "")}
+    return out
+
+
+PERGUNTAS = perguntas()
+
+
+def _indices_padrao() -> tuple[dict, dict]:
+    rot, lin = {}, {}
+    for k, v in MAPA_PADRAO.get("campos", {}).items():
+        if v.get("tipo") == "MATRIX_ROW":
+            lin[_norm(v.get("label"))] = k
+            rot.setdefault(_norm(v.get("pergunta")), "__matriz__")
+        elif v.get("tipo") != "HIDDEN_FIELD":
+            rot[_norm(v.get("label"))] = k
+    return rot, lin
+
+
+ROT_PADRAO, LIN_PADRAO = _indices_padrao()
+
+
+def _mapa_editado(con) -> dict:
+    try:
+        return {r[0]: r[1] for r in con.execute("SELECT origem, chave FROM pesquisa_mapa")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _escala(v) -> int | None:
+    """Número de escala: 4, "4", "4 · Bom", ["4 · Bom"]. "Não se aplica"/"Não sei avaliar" → None."""
+    if isinstance(v, list):
+        v = v[0] if v else None
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return int(v)
+    s = str(v).strip()
+    if NAO_SE_APLICA.match(s):
+        return None
+    m = re.match(r"^(\d{1,2})\b", s)
+    return int(m.group(1)) if m else None
+
+
+def _lista(v) -> list[str]:
+    if v is None or v == "":
+        return []
+    if isinstance(v, list):
+        return [_txt(x, 300) for x in v if _txt(x, 300)]
+    return [_txt(v, 300)]
+
+
+def normalizar(campos: list, mapa: dict | None = None, aprender: list | None = None) -> tuple[dict, list]:
+    """Campos do site → ({chave: valor}, [campos sem correspondência]). Matriz: {chave_linha: 1..5 | "na"}.
+    `aprender` recebe (origem, chave) das chaves do Tally casadas pelo texto (para gravar depois)."""
+    mapa = mapa or {}
+    out: dict = {}
+    sobra: list = []
+    for f in campos or []:
+        if not isinstance(f, dict):
+            continue
+        key, rot, val = str(f.get("key") or ""), str(f.get("rotulo") or f.get("label") or ""), f.get("valor")
+        tipo = str(f.get("tipo") or "")
+        if tipo.startswith("HIDDEN") or tipo == "INPUT_EMAIL":
+            continue
+        ch = mapa.get("key:" + key) if key else None
+        nr = _norm(rot)
+        if not ch:
+            ch = mapa.get("rotulo:" + nr) or ROT_PADRAO.get(nr)
+            if ch and key and aprender is not None and ch != "__matriz__":
+                aprender.append(("key:" + key, ch))
+        if ch == "-":
+            continue
+        if isinstance(val, dict):                      # matriz: {texto da linha: texto da coluna}
+            for linha, col in val.items():
+                cl = mapa.get("linha:" + _norm(linha)) or LIN_PADRAO.get(_norm(linha))
+                if not cl:
+                    sobra.append({"key": key, "rotulo": f"{rot} · {linha}", "tipo": "MATRIX_ROW", "exemplo": _txt(col, 80)})
+                    continue
+                if cl == "-":
+                    continue
+                n = _escala(col)
+                out[cl] = n if n is not None and 1 <= n <= 5 else ("na" if col not in (None, "", []) else None)
+                if out[cl] is None:
+                    del out[cl]
+            continue
+        if not ch or ch == "__matriz__" or ch not in PERGUNTAS:
+            if val not in (None, "", []):
+                sobra.append({"key": key, "rotulo": rot, "tipo": tipo, "exemplo": _txt(val if not isinstance(val, list) else ", ".join(map(str, val)), 80)})
+            continue
+        forma = PERGUNTAS[ch]["forma"]
+        if forma in ("escala5", "nps", "matriz"):
+            n = _escala(val)
+            lim = 10 if forma == "nps" else 5
+            if n is not None and (0 if forma == "nps" else 1) <= n <= lim:
+                out[ch] = n
+            elif forma == "matriz" and val not in (None, "", []):
+                out[ch] = "na"
+        elif forma == "multipla":
+            ls = _lista(val)
+            if ls:
+                out[ch] = ls
+        elif forma == "escolha":
+            ls = _lista(val)
+            if ls:
+                out[ch] = ls[0]
+        else:
+            t = _txt(val if not isinstance(val, list) else ", ".join(map(str, val)), 2000)
+            if t:
+                out[ch] = t
+    return out, sobra
+
+
+# ---------------------------------------------------------------- busca no site (site → painel)
+def _recompensar(con, convite: str, ingresso_id: int) -> None:
+    """Gancho dos vouchers (outro ramo). Sem o módulo: nada. Nunca levanta."""
+    try:
+        from . import vouchers  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return
+    f = getattr(vouchers, "recompensar_resposta", None)
+    if not callable(f):
+        return
+    try:
+        f(con, convite, int(ingresso_id))
+    except Exception as e:  # noqa: BLE001
+        registrar(logging.WARNING, "pesquisa_recompensa", "Recompensa da pesquisa com problema", erro=type(e).__name__)
+
+
+def _gravar(con, x: dict, mapa: dict) -> int:
+    """Grava/atualiza uma resposta. Devolve 1 se era nova. Liga ao convite (uma resposta por convite)."""
+    rid = _txt(x.get("resposta_id"), 80)
+    if not rid:
+        return 0
+    campos = [{"key": _txt(c.get("key"), 80), "rotulo": _txt(c.get("rotulo"), 400), "tipo": _txt(c.get("tipo"), 30), "valor": c.get("valor")}
+              for c in (x.get("campos") or []) if isinstance(c, dict) and str(c.get("tipo") or "") != "INPUT_EMAIL"]
+    sessao = re.sub(r"[^A-Za-z0-9_\-|:]", "", str(x.get("sessao") or ""))[:60]
+    convite = re.sub(r"[^A-Za-z0-9_\-]", "", str(x.get("convite") or ""))[:64]
+    resp = _utc(x.get("respondida_em")) or _utc(x.get("recebida_em")) or _fmt(_agora())
+    vals = {"site_id": int(x.get("id") or 0) or None, "formulario": _txt(x.get("formulario"), 40), "recebida_em": _utc(x.get("recebida_em")) or None,
+            "respondida_em": resp, "sessao": sessao or None, "convite": convite or None,
+            "campos": json.dumps(campos, ensure_ascii=False), "optin": 1 if x.get("optin") else 0,
+            "anonimizado": 1 if x.get("anonimizado") else 0, "alterado_em": _utc(x.get("alterado_em")) or None}
+    velho = con.execute("SELECT id FROM pesquisa_resposta WHERE resposta_id=?", (rid,)).fetchone()
+    aprender: list = []
+    normalizar(campos, mapa, aprender)
+    for origem, ch in aprender:
+        con.execute("INSERT OR IGNORE INTO pesquisa_mapa (origem, chave, por) VALUES (?,?, 'aprendido')", (origem, ch))
+        mapa.setdefault(origem, ch)
+    if velho:
+        con.execute(f"UPDATE pesquisa_resposta SET {', '.join(k + '=?' for k in vals)}, visto_em=datetime('now') WHERE id=?", (*vals.values(), velho[0]))
+        return 0
+    teste = 1 if sessao.lower().startswith("teste") else 0
+    dup = 0
+    conv = None
+    if convite:
+        dup = 1 if con.execute("SELECT 1 FROM pesquisa_resposta WHERE convite=? AND duplicada=0", (convite,)).fetchone() else 0
+        conv = con.execute("SELECT ingresso_site_id FROM pesquisa_convite WHERE token=?", (convite,)).fetchone()
+        if conv and not dup:
+            con.execute("UPDATE pesquisa_convite SET respondido_em=? WHERE token=? AND respondido_em IS NULL", (resp, convite))
+    con.execute(f"INSERT INTO pesquisa_resposta (resposta_id, teste, duplicada, {', '.join(vals)}, visto_em) VALUES (?,?,?, {', '.join('?' * len(vals))}, datetime('now'))",
+                (rid, teste, dup, *vals.values()))
+    if conv and not dup and not teste:
+        _recompensar(con, convite, conv[0])
+    return 1
+
+
+def coletar(con=None, wp=None) -> dict:
+    """Uma volta da busca das respostas no site. Incremental. Nunca levanta."""
+    fechar = con is None
+    con = con or connect()
+    out = {"lidos": 0, "novos": 0, "sem_rota": False, "erro": None}
+    try:
+        wp = wp or _wp()
+        params = {}
+        desde = _estado(con, "desde")
+        if desde:
+            params["desde"] = desde
+        r = wp.h.get(ROTA_LISTA, params=params)
+        if r.status_code == 404:
+            out["sem_rota"] = True
+            _estado_set(con, "sem_rota", "1")
+            con.commit()
+            return out
+        if r.status_code >= 400:
+            raise RuntimeError(f"O site respondeu {r.status_code} ao buscar as respostas da pesquisa")
+        d = r.json()
+        if not isinstance(d, dict):
+            raise RuntimeError("O site devolveu formato inválido para as respostas da pesquisa")
+        mapa = _mapa_editado(con)
+        for x in d.get("itens") or []:
+            if isinstance(x, dict):
+                out["lidos"] += 1
+                try:
+                    out["novos"] += _gravar(con, x, mapa)
+                except Exception as e:  # noqa: BLE001  (uma resposta estranha não trava as outras)
+                    out["ignoradas"] = out.get("ignoradas", 0) + 1
+                    registrar(logging.WARNING, "pesquisa_coleta", "Resposta da pesquisa ignorada", erro=type(e).__name__)
+        if d.get("agora"):
+            try:
+                _estado_set(con, "desde", (datetime.fromisoformat(str(d["agora"]).replace("Z", "+00:00")) - timedelta(minutes=2)).isoformat())
+            except ValueError:
+                pass
+        _estado_set(con, "sem_rota", "")
+        _estado_set(con, "ultimo_erro", "")
+        con.commit()
+    except Exception as e:  # noqa: BLE001
+        out["erro"] = str(e)[:200]
+        try:
+            _estado_set(con, "ultimo_erro", out["erro"])
+        except Exception:  # noqa: BLE001
+            pass
+        registrar(logging.WARNING, "pesquisa_coleta", "Busca das respostas da pesquisa com problema", erro=out["erro"][:160])
+    finally:
+        try:
+            _estado_set(con, "ultima_busca", _fmt(_agora()))
+            con.commit()
+        except Exception:  # noqa: BLE001
+            pass
+        if fechar:
+            con.close()
+    return out
+
+
+# ---------------------------------------------------------------- convites (painel decide; o site manda pelo Sender)
+def _descadastrados(con) -> set:
+    try:
+        return {str(r[0] or "").strip().lower() for r in con.execute("SELECT email FROM contato_descadastro")}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def link(con, sessao: str, token: str) -> str:
+    base = _cfg(con, "pesquisa.tally_url", "https://tally.so/r/jePYea").strip()
+    return base + ("&" if "?" in base else "?") + urlencode({"sessao": sessao, "convite": token})
+
+
+def elegiveis(con, agora: datetime | None = None, retroativo: bool = False) -> list[dict]:
+    """Quem recebe convite AGORA. Regra (Rafael, 29/11/2026): só entrada confirmada na portaria; hora = entrada + atraso
+    (sem a hora da entrada mas com entrada registrada: fim da sessão + atraso); dentro da janela; nunca dois ao mesmo ingresso;
+    sem quem pediu para sair; um por e-mail e sessão. Devolve [{ingresso, pessoa, sessao, email, nome, quando, base}] (e-mail só aqui dentro)."""
+    agora = agora or _agora()
+    atraso = timedelta(minutes=max(0, _cfg_int(con, "pesquisa.atraso_min", 120)))
+    janela = timedelta(days=max(1, _cfg_int(con, "pesquisa.janela_dias", 7)))
+    if retroativo:          # Rafael, 29/11/2026: visitas de antes do sistema — agora (sem as 2 h), sessões dos últimos N dias
+        atraso = timedelta(0)
+        janela = timedelta(days=max(1, min(366, _cfg_int(con, "pesquisa.retroativo_dias", 30))))
+    dur = timedelta(minutes=max(0, _cfg_int(con, "pesquisa.duracao_min", 90)))
+    fora = _descadastrados(con)
+    ja = {(r[0], r[1]) for r in con.execute("SELECT ingresso_site_id, pessoa_n FROM pesquisa_convite")}
+    enviados_sessao = {}
+    for r in con.execute("SELECT c.sessao, c.ingresso_site_id, c.pessoa_n, i.email AS em_c, p.email AS em_p FROM pesquisa_convite c "
+                         "LEFT JOIN ingresso i ON i.site_id=c.ingresso_site_id LEFT JOIN ingresso_pessoa p ON p.site_id=c.ingresso_site_id AND p.n=c.pessoa_n"):
+        em = (r["em_p"] or r["em_c"] or "").lower()
+        if em:
+            enviados_sessao.setdefault(r["sessao"], set()).add(em)
+    corte = _fmt(agora - janela - timedelta(days=1))
+    cols = {r[1] for r in con.execute("PRAGMA table_info(ingresso)")}
+    sel_e = "entrada_em" if "entrada_em" in cols else "NULL AS entrada_em"
+    out = []
+    for c in con.execute(f"SELECT site_id, data, hora, email, nome, entraram, anonimizado, {sel_e} FROM ingresso "
+                         "WHERE situacao IN ('pago','gratuito') AND entraram > 0 AND data >= ? ORDER BY data, hora, site_id", (corte[:10],)):
+        if c["anonimizado"]:
+            continue
+        sess = sessao_de(c["data"], c["hora"])
+        try:
+            fim = datetime.fromisoformat(f"{c['data']}T{c['hora']}:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None) + dur
+        except ValueError:
+            continue
+        pessoas = list(con.execute("SELECT n, nome, email, entrou, entrou_em, anonimizado FROM ingresso_pessoa WHERE site_id=? ORDER BY n", (c["site_id"],)))
+        alvos = []
+        if pessoas:
+            sem_email_entrou = None
+            for p in pessoas:
+                if not p["entrou"] or p["anonimizado"]:
+                    continue                                         # NUNCA quem não entrou
+                base_t, base = (_dt(p["entrou_em"]), "entrada") if p["entrou_em"] else (_dt(c["entrada_em"]) or fim, "entrada" if c["entrada_em"] else "sessao")
+                if (p["email"] or "").strip():
+                    alvos.append((p["n"], p["email"].strip().lower(), p["nome"] or "", base_t, base))
+                elif sem_email_entrou is None:
+                    sem_email_entrou = (base_t, base)
+            if sem_email_entrou and (c["email"] or "").strip():      # pessoa sem e-mail: o site manda ao comprador (pessoa 0)
+                alvos.append((0, c["email"].strip().lower(), c["nome"] or "", *sem_email_entrou))
+        else:                                                        # compra sem ingresso por pessoa (anterior ao contrato 1.24)
+            if (c["email"] or "").strip():
+                e = _dt(c["entrada_em"])
+                alvos.append((0, c["email"].strip().lower(), c["nome"] or "", e or fim, "entrada" if e else "sessao"))
+        for n, em, nome, base_t, base in alvos:
+            if (c["site_id"], n) in ja or em in fora or not base_t:
+                continue
+            quando = base_t + atraso
+            if quando > agora or agora - quando > janela:
+                continue
+            vistos = enviados_sessao.setdefault(sess, set())
+            if em in vistos:
+                continue
+            vistos.add(em)
+            out.append({"ingresso": c["site_id"], "pessoa": n, "sessao": sess, "email": em, "nome": nome, "quando": _fmt(quando),
+                        "entrada_em": _fmt(base_t), "base": base, "data": c["data"], "hora": c["hora"]})
+    return out
+
+
+def lembretes(con, agora: datetime | None = None, so_retroativos: bool = False) -> list[dict]:
+    agora = agora or _agora()
+    dias = _cfg_int(con, "pesquisa.lembrete_dias", 3)
+    if dias <= 0:
+        return []
+    corte = _fmt(agora - timedelta(days=dias))
+    fora = _descadastrados(con)
+    out = []
+    for r in con.execute("SELECT c.*, i.email AS em_c, p.email AS em_p, COALESCE(p.nome, i.nome) AS nome FROM pesquisa_convite c "
+                         "LEFT JOIN ingresso i ON i.site_id=c.ingresso_site_id LEFT JOIN ingresso_pessoa p ON p.site_id=c.ingresso_site_id AND p.n=c.pessoa_n "
+                         "WHERE c.situacao='enviado' AND c.respondido_em IS NULL AND c.lembrete_em IS NULL AND c.enviado_em <= ? "
+                         "AND c.enviado_em >= ?" + (" AND c.retroativo=1" if so_retroativos else ""), (corte, _fmt(agora - timedelta(days=dias + 14)))):
+        em = (r["em_p"] or r["em_c"] or "").lower()
+        if em in fora:
+            continue
+        out.append({"token": r["token"], "ingresso": r["ingresso_site_id"], "pessoa": r["pessoa_n"], "sessao": r["sessao"], "email": em, "nome": r["nome"] or ""})
+    return out
+
+
+def oferta(con) -> dict:
+    """Recompensa por responder (Rafael: "Deixe claro que se responde ganhará o voucher para usar"). Vem da campanha ativa do módulo
+    de vouchers (`vouchers.oferta_pesquisa(con)` → {pct, validade_meses} ou None). Sem o módulo ou sem campanha: sem oferta
+    (o convite nunca promete um desconto que ninguém vai mandar)."""
+    try:
+        from . import vouchers  # type: ignore[attr-defined]
+        f = getattr(vouchers, "oferta_pesquisa", None)
+        d = f(con) if callable(f) else None
+    except Exception:  # noqa: BLE001
+        d = None
+    try:
+        pct, val = int((d or {}).get("pct") or 0), int((d or {}).get("validade_meses") or 0)
+    except (TypeError, ValueError):
+        pct, val = 0, 0
+    if not 1 <= pct <= 100:
+        return {"ativa": False, "pct": 0, "validade_meses": 0, "desconto": "", "validade_voucher": "", "assunto": "", "texto": ""}
+    vt = (f"{val} mês" if val == 1 else f"{val} meses") if 1 <= val <= 36 else ""
+    return {"ativa": True, "pct": pct, "validade_meses": val if vt else 0, "desconto": f"{pct}%", "validade_voucher": vt,
+            "assunto": f"Como foi sua visita à Residência João Marino? Responda e ganhe {pct}% de desconto",
+            "texto": f"Responda a pesquisa (cerca de 5 minutos) e receba por e-mail um código de {pct}% de desconto para usar em uma próxima "
+                     f"atividade da CAMP. O código é pessoal, vale uma vez" + (f" e tem validade de {vt}." if vt else ".")}
+
+
+def _mascara(em: str) -> str:
+    u, _, d = (em or "").partition("@")
+    return (u[:1] + "***@" + d) if d else ""
+
+
+def _post_convite(con, wp, ingresso: int, pessoa: int, url: str, lembrete: bool, of: dict | None = None) -> tuple[str, str]:
+    """→ ('enviado'|'sem_email'|'sem_template'|'sem_chave'|'sem_rota'|'nao_entrou'|'erro', detalhe)."""
+    corpo = {"ingresso": ingresso, "pessoa": pessoa, "link": url, "lembrete": 1 if lembrete else 0}
+    if of and of.get("ativa"):                         # contrato 1.40 (OPCIONAL): {{desconto}} e {{validade_voucher}} dos modelos TR35/TR36
+        corpo.update(desconto_pct=of["pct"], validade_meses=of["validade_meses"])
+    pz = _cfg_int(con, "pesquisa.prazo_resposta_dias", 0)
+    if pz > 0:                                         # {{prazo_resposta}} (opcional): "até 15/12"
+        corpo["prazo_resposta"] = "até " + (datetime.now(FUSO) + timedelta(days=pz)).strftime("%d/%m")
+    try:
+        r = wp.h.post(ROTA_CONVITE, json=corpo)
+    except Exception as e:  # noqa: BLE001
+        return "erro", type(e).__name__
+    try:
+        d = r.json() if callable(getattr(r, "json", None)) else {}
+    except Exception:  # noqa: BLE001
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    cod = str(d.get("code") or d.get("codigo") or "")
+    if r.status_code == 404 and cod in ("rest_no_route", ""):
+        return "sem_rota", "O site ainda não manda o convite da pesquisa"
+    if r.status_code < 400 and d.get("enviado"):
+        return "enviado", ""
+    if cod == "camp_sender_sem_template":
+        return "sem_template", (f"O modelo {TEMPLATE_LEMBRETE} (Pesquisa de visita — lembrete) não tem ID no Sender" if lembrete
+                                else f"O modelo {TEMPLATE} (Pesquisa de visita — convite) não tem ID no Sender")
+    if cod == "camp_sender_sem_chave":
+        return "sem_chave", "O site está sem a chave do Sender"
+    if cod == "camp_pesquisa_sem_email":
+        return "sem_email", "Ingresso sem e-mail"
+    if cod in ("camp_pesquisa_nao_entrou", "camp_pesquisa_situacao"):
+        return "nao_entrou", "O site não confirma a entrada deste ingresso"
+    return "erro", f"O site respondeu {r.status_code}" + (f" ({cod})" if cod else "")
+
+
+def _mandar_lote(con, wp, alvos: list, agora: datetime, of: dict, retro: bool, out: dict) -> None:
+    for e in alvos:
+        tok = secrets.token_urlsafe(16)
+        sit, det = _post_convite(con, wp, e["ingresso"], e["pessoa"], link(con, e["sessao"], tok), False, of)
+        if sit in ("sem_template", "sem_chave", "sem_rota", "erro"):
+            out["parou"] = sit
+            _estado_set(con, "ultimo_problema", f"{sit}|{det}|{_fmt(agora)}")
+            return
+        con.execute("INSERT OR IGNORE INTO pesquisa_convite (token, ingresso_site_id, pessoa_n, sessao, entrada_em, base, enviado_em, situacao, erro, retroativo) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (tok, e["ingresso"], e["pessoa"], e["sessao"], e["entrada_em"], e["base"], _fmt(agora) if sit == "enviado" else None,
+                     "enviado" if sit == "enviado" else ("sem_email" if sit == "sem_email" else "erro"), det or None, 1 if retro else 0))
+        con.commit()
+        out["enviados" if sit == "enviado" else "sem_email"] += 1
+
+
+def enviar_convites(con=None, wp=None, agora: datetime | None = None, limite: int = POR_RODADA) -> dict:
+    """Uma volta de convites e lembretes. Convites novos só com `pesquisa.envio_ativo` = 1; a fila de "Enviar para visitas anteriores"
+    (pedida à mão) e os lembretes dela andam mesmo com o envio desligado. Nunca levanta. Para tudo quando falta o modelo, a chave ou a
+    rota (a tela diz); erro passageiro: tenta na próxima volta."""
+    fechar = con is None
+    con = con or connect()
+    out = {"enviados": 0, "lembretes": 0, "sem_email": 0, "retroativos": 0, "parou": "", "desligado": False}
+    try:
+        ativo = _cfg(con, "pesquisa.envio_ativo", "0") == "1"
+        retro = _estado(con, "retro_pendente") == "1"
+        out["desligado"] = not ativo
+        tem_retro_enviado = con.execute("SELECT 1 FROM pesquisa_convite WHERE retroativo=1 AND situacao='enviado' AND respondido_em IS NULL AND lembrete_em IS NULL LIMIT 1").fetchone()
+        if not ativo and not retro and not tem_retro_enviado:
+            return out
+        wp = wp or _wp()
+        agora = agora or _agora()
+        of = oferta(con)
+        if retro:
+            alvos = elegiveis(con, agora, retroativo=True)
+            antes = out["enviados"]
+            _mandar_lote(con, wp, alvos[:limite], agora, of, True, out)
+            out["retroativos"] = out["enviados"] - antes
+            if not out["parou"] and len(alvos) <= limite:
+                _estado_set(con, "retro_pendente", "")          # fila acabou
+                _estado_set(con, "retro_fim", _fmt(agora))
+            con.commit()
+        if ativo and not out["parou"]:
+            _mandar_lote(con, wp, elegiveis(con, agora)[:limite], agora, of, False, out)
+        if not out["parou"]:
+            for l in lembretes(con, agora, so_retroativos=not ativo)[:limite]:
+                sit, det = _post_convite(con, wp, l["ingresso"], l["pessoa"], link(con, l["sessao"], l["token"]), True, of)
+                if sit != "enviado":
+                    if sit in ("sem_template", "sem_chave", "sem_rota", "erro"):
+                        out["parou"] = sit
+                        _estado_set(con, "ultimo_problema", f"{sit}|{det}|{_fmt(agora)}")
+                        break
+                    con.execute("UPDATE pesquisa_convite SET lembrete_em=?, erro=? WHERE token=?", (_fmt(agora), det, l["token"]))   # não tenta de novo
+                    continue
+                con.execute("UPDATE pesquisa_convite SET lembrete_em=? WHERE token=?", (_fmt(agora), l["token"]))
+                con.commit()
+                out["lembretes"] += 1
+        if not out["parou"]:
+            _estado_set(con, "ultimo_problema", "")
+        con.commit()
+    except Exception as e:  # noqa: BLE001
+        out["parou"] = "erro"
+        registrar(logging.WARNING, "pesquisa_convites", "Convites da pesquisa com problema", erro=type(e).__name__)
+    finally:
+        if fechar:
+            con.close()
+    if out["enviados"] or out["lembretes"]:
+        registrar(logging.INFO, "pesquisa_convites", "Convites da pesquisa enviados", enviados=out["enviados"], lembretes=out["lembretes"], retroativos=out["retroativos"])
+    return out
+
+
+def retroativo_previa(con, agora: datetime | None = None) -> dict:
+    """Simulação de "Enviar para visitas anteriores": por sessão, data, quantos e os e-mails mascarados. Nada sai."""
+    sess: dict = {}
+    for e in elegiveis(con, agora, retroativo=True):
+        x = sess.setdefault(e["sessao"], {"sessao": e["sessao"], "data": e["data"], "hora": e["hora"], "n": 0, "emails": []})
+        x["n"] += 1
+        x["emails"].append(_mascara(e["email"]))
+    lista = sorted(sess.values(), key=lambda x: (x["data"], x["hora"]), reverse=True)
+    return {"dias": max(1, min(366, _cfg_int(con, "pesquisa.retroativo_dias", 30))), "sessoes": lista, "total": sum(x["n"] for x in lista),
+            "pendente": _estado(con, "retro_pendente") == "1", "ja_enviados": con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE retroativo=1").fetchone()[0]}
+
+
+def enviar_retroativo_fundo() -> None:
+    """Fila de "Enviar para visitas anteriores" em segundo plano: lotes pequenos; cada escrita no site passa pelo portão (uma por vez,
+    com pausa). Para quando a fila acaba ou o site recusa (a próxima volta do coletor continua). Nunca levanta."""
+    for _ in range(50):
+        con = connect()
+        try:
+            if _estado(con, "retro_pendente") != "1":
+                return
+            r = enviar_convites(con, limite=10)
+            if r.get("parou") or not r.get("retroativos"):
+                return
+        finally:
+            con.close()
+
+
+def rodada(force: bool = False) -> dict:
+    """A volta automática (pesquisa.coleta_min; 0 desliga): busca as respostas e, se ligado, manda os convites. Nunca levanta."""
+    con = connect()
+    try:
+        m = _cfg_int(con, "pesquisa.coleta_min", 15)
+        if not force:
+            if m <= 0:
+                return {"desligado": True}
+            ult = _estado(con, "ultima_rodada")
+            if ult and _agora() - (_dt(ult) or datetime.min) < timedelta(minutes=m) - timedelta(seconds=30):
+                return {"cedo": True}
+        _estado_set(con, "ultima_rodada", _fmt(_agora()))
+        con.commit()
+        if not _tem_site(con):
+            return {"sem_site": True}
+        return {"coleta": coletar(con), "convites": enviar_convites(con)}
+    except Exception as e:  # noqa: BLE001
+        registrar(logging.WARNING, "pesquisa_rodada", "Rodada da pesquisa com problema", erro=type(e).__name__)
+        return {"erro": type(e).__name__}
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------- indicadores
+def _pct(a: int, b: int) -> float | None:
+    return round(100.0 * a / b, 1) if b >= N_MIN else None
+
+
+def _media(vs: list) -> float | None:
+    return round(sum(vs) / len(vs), 2) if len(vs) >= N_MIN else None
+
+
+def _respostas(con, de: str, ate: str, sessao: str = "") -> list[dict]:
+    """Respostas válidas do período (datas São Paulo, inclusivas), normalizadas."""
+    ini = datetime.fromisoformat(de + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None)
+    fim = datetime.fromisoformat(ate + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    q = "SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND respondida_em >= ? AND respondida_em < ?"
+    args: list = [_fmt(ini), _fmt(fim)]
+    if sessao:
+        q += " AND sessao=?"
+        args.append(sessao)
+    mapa = _mapa_editado(con)
+    out = []
+    for r in con.execute(q + " ORDER BY respondida_em", args):
+        v, _ = normalizar(json.loads(r["campos"] or "[]"), mapa)
+        local = (_dt(r["respondida_em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO)
+        out.append({"id": r["id"], "dia": local.date(), "quando": local.strftime("%d/%m/%Y %H:%M"), "sessao": r["sessao"] or "",
+                    "convite": r["convite"] or "", "temas": json.loads(r["temas"] or "[]"), "v": v})
+    return out
+
+
+def _contagem(rs: list, ch: str) -> dict:
+    """Distribuição de uma pergunta de escolha (única ou múltipla), na ordem do formulário; 'Outras' junta textos fora da lista."""
+    p = PERGUNTAS[ch]
+    ordem = [o for o in p["opcoes"]]
+    cont = {o: 0 for o in ordem}
+    outros = 0
+    n = 0
+    for r in rs:
+        v = r["v"].get(ch)
+        if v in (None, "", []):
+            continue
+        vs = v if isinstance(v, list) else [v]
+        if all(_norm(x) in {_norm(s) for s in SEM_RESPOSTA} for x in vs):
+            cont_sr = True
+        else:
+            cont_sr = False
+        n += 0 if cont_sr else 1
+        for x in vs:
+            alvo = next((o for o in ordem if _norm(o) == _norm(x)), None)
+            if alvo:
+                cont[alvo] += 1
+            else:
+                outros += 1
+    itens = [{"rotulo": o, "n": c, "pct": _pct(c, n)} for o, c in cont.items() if not (_norm(o) in {_norm(s) for s in SEM_RESPOSTA})]
+    if outros:
+        itens.append({"rotulo": "Outras respostas", "n": outros, "pct": _pct(outros, n)})
+    sr = sum(c for o, c in cont.items() if _norm(o) in {_norm(s) for s in SEM_RESPOSTA})
+    return {"chave": ch, "titulo": TITULOS.get(ch, p["curto"]), "pergunta": p["rotulo"], "n": n, "multipla": p["forma"] == "multipla",
+            "itens": itens, "prefiro_nao": sr}
+
+
+def _cidade(s: str) -> str:
+    s = _txt(s, 80)
+    return " ".join(w if w.lower() in ("de", "da", "do", "das", "dos", "e") else w[:1].upper() + w[1:].lower() for w in s.split()) if s else ""
+
+
+def _uf(s: str) -> str:
+    t = _txt(s, 40)
+    if t.upper() in UFS:
+        return t.upper()
+    nomes = {"sao paulo": "SP", "rio de janeiro": "RJ", "minas gerais": "MG", "parana": "PR", "santa catarina": "SC", "rio grande do sul": "RS",
+             "bahia": "BA", "distrito federal": "DF", "goias": "GO", "pernambuco": "PE", "ceara": "CE", "espirito santo": "ES"}
+    return nomes.get(_norm(t), _cidade(t))
+
+
+def _top(cont: dict, n: int, base: int) -> list:
+    return [{"rotulo": k, "n": v, "pct": _pct(v, base)} for k, v in sorted(cont.items(), key=lambda kv: (-kv[1], kv[0]))[:n]]
+
+
+def calcular(rs: list, convites: int | None = None, respondidos: int | None = None) -> dict:
+    """Todos os indicadores de um conjunto de respostas. Percentuais: None quando a base < 5 (n insuficiente)."""
+    n = len(rs)
+    q1 = [r["v"]["q1"] for r in rs if isinstance(r["v"].get("q1"), int)]
+    q3 = [r["v"]["q3"] for r in rs if isinstance(r["v"].get("q3"), int)]
+    q19 = [r["v"]["q19"] for r in rs if isinstance(r["v"].get("q19"), int)]
+    prom, neut, det = sum(1 for x in q3 if x >= 9), sum(1 for x in q3 if 7 <= x <= 8), sum(1 for x in q3 if x <= 6)
+    nps = None if len(q3) < N_MIN else round(100.0 * prom / len(q3) - 100.0 * det / len(q3), 1)
+    # dificuldade: base = quem respondeu q5 sem ser só "Prefiro não responder"; alguma = qualquer opção diferente de "Não"
+    base_d = alguma = 0
+    for r in rs:
+        v = r["v"].get("q5")
+        if not v:
+            continue
+        vs = v if isinstance(v, list) else [v]
+        if all(_norm(x) == "prefiro nao responder" for x in vs):
+            continue
+        base_d += 1
+        if any(_norm(x) not in ("nao", "prefiro nao responder") for x in vs):
+            alguma += 1
+    dif = _contagem(rs, "q5")
+    dif["itens"] = [i for i in dif["itens"] if _norm(i["rotulo"]) != "nao"]
+    for i in dif["itens"]:
+        i["pct"] = _pct(i["n"], base_d)
+    aspectos = []
+    for ch in [k for k in PERGUNTAS if k.startswith("q2_")]:
+        vs = [r["v"][ch] for r in rs if isinstance(r["v"].get(ch), int)]
+        aspectos.append({"chave": ch, "rotulo": PERGUNTAS[ch]["curto"], "texto": PERGUNTAS[ch]["rotulo"], "n": len(vs), "media": _media(vs),
+                         "pct45": _pct(sum(1 for x in vs if x >= 4), len(vs)), "na": sum(1 for r in rs if r["v"].get(ch) == "na")})
+    impacto = []
+    for ch in [k for k in PERGUNTAS if k.startswith("q18_")]:
+        vs = [r["v"][ch] for r in rs if isinstance(r["v"].get(ch), int)]
+        dist = [sum(1 for x in vs if x == k) for k in range(1, 6)]
+        impacto.append({"chave": ch, "rotulo": PERGUNTAS[ch]["curto"], "texto": PERGUNTAS[ch]["rotulo"], "n": len(vs), "dist": dist,
+                        "dist_pct": [_pct(c, len(vs)) for c in dist], "concorda": _pct(dist[3] + dist[4], len(vs)),
+                        "nao_sei": sum(1 for r in rs if r["v"].get(ch) == "na")})
+    mun, ufs, pais = {}, {}, {}
+    n_geo = 0
+    for r in rs:
+        m, u, p = _cidade(r["v"].get("q7_municipio", "")), _uf(r["v"].get("q7_estado", "")), _cidade(r["v"].get("q7_pais", ""))
+        if not (m or u or p):
+            continue
+        n_geo += 1
+        if m:
+            k = f"{m} ({u})" if u and len(u) == 2 else m
+            mun[k] = mun.get(k, 0) + 1
+        if u:
+            ufs[u] = ufs.get(u, 0) + 1
+        pais[p or "Brasil"] = pais.get(p or "Brasil", 0) + 1
+    canais = {"q13": _contagem(rs, "q13"), "q14": _contagem(rs, "q14")}
+    out = {
+        "n": n, "insuficiente": n < N_MIN,
+        "satisfacao": {"n": len(q1), "media": _media(q1), "pct45": _pct(sum(1 for x in q1 if x >= 4), len(q1)), "dist": [sum(1 for x in q1 if x == k) for k in range(1, 6)]},
+        "nps": {"n": len(q3), "valor": nps, "promotores": prom, "neutros": neut, "detratores": det,
+                "pct_promotores": _pct(prom, len(q3)), "pct_neutros": _pct(neut, len(q3)), "pct_detratores": _pct(det, len(q3))},
+        "voltaria": {"n": len(q19), "pct45": _pct(sum(1 for x in q19 if x >= 4), len(q19)), "media": _media(q19)},
+        "dificuldade": {"n": base_d, "alguma": alguma, "pct": _pct(alguma, base_d), "tipos": dif["itens"], "prefiro_nao": dif["prefiro_nao"]},
+        "aspectos": aspectos, "impacto": impacto,
+        "distribuicoes": [_contagem(rs, ch) for ch in DISTRIBUICOES],
+        "canais": canais,
+        "geografia": {"n": n_geo, "municipios": _top(mun, 10, n_geo), "ufs": _top(ufs, 10, n_geo), "paises": _top(pais, 10, n_geo)},
+    }
+    if convites is not None:
+        out["taxa_resposta"] = {"convites": convites, "respondidos": respondidos or 0, "pct": _pct(respondidos or 0, convites)}
+    return out
+
+
+def _serie(rs: list, de: date, ate: date) -> dict:
+    mensal = (ate - de).days > 120
+    grupos: dict = {}
+    for r in rs:
+        d = r["dia"]
+        k = d.strftime("%Y-%m") if mensal else (d - timedelta(days=d.weekday())).isoformat()
+        grupos.setdefault(k, []).append(r)
+    pontos = []
+    cur = de.replace(day=1) if mensal else de - timedelta(days=de.weekday())
+    while cur <= ate:
+        k = cur.strftime("%Y-%m") if mensal else cur.isoformat()
+        g = grupos.get(k, [])
+        q1 = [r["v"]["q1"] for r in g if isinstance(r["v"].get("q1"), int)]
+        q3 = [r["v"]["q3"] for r in g if isinstance(r["v"].get("q3"), int)]
+        pontos.append({"chave": k, "rotulo": (cur.strftime("%m/%Y") if mensal else cur.strftime("%d/%m")), "n": len(g),
+                       "satisfacao": _media(q1), "nps": None if len(q3) < N_MIN else round(100.0 * (sum(1 for x in q3 if x >= 9) - sum(1 for x in q3 if x <= 6)) / len(q3), 1)})
+        cur = (cur.replace(day=28) + timedelta(days=4)).replace(day=1) if mensal else cur + timedelta(days=7)
+    return {"escala": "mes" if mensal else "semana", "pontos": pontos}
+
+
+def _taxa(con, de: str, ate: str, sessao: str = "") -> tuple[int, int]:
+    """(convites enviados com envio no período, desses, quantos responderam)."""
+    ini = datetime.fromisoformat(de + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None)
+    fim = datetime.fromisoformat(ate + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    q = "SELECT COUNT(*), SUM(CASE WHEN respondido_em IS NOT NULL THEN 1 ELSE 0 END) FROM pesquisa_convite WHERE situacao='enviado' AND enviado_em >= ? AND enviado_em < ?"
+    args: list = [_fmt(ini), _fmt(fim)]
+    if sessao:
+        q += " AND sessao=?"
+        args.append(sessao)
+    r = con.execute(q, args).fetchone()
+    return int(r[0] or 0), int(r[1] or 0)
+
+
+def periodo(preset: str = "", de: str = "", ate: str = "", hoje: date | None = None) -> tuple[date, date]:
+    hoje = hoje or datetime.now(FUSO).date()
+    if preset == "este_mes":
+        return hoje.replace(day=1), hoje
+    if preset == "ultimo_mes":
+        fim = hoje.replace(day=1) - timedelta(days=1)
+        return fim.replace(day=1), fim
+    if preset == "trimestre":
+        return hoje - timedelta(days=89), hoje
+    if preset == "ano":
+        return hoje.replace(month=1, day=1), hoje
+    try:
+        d1, d2 = date.fromisoformat(de), date.fromisoformat(ate)
+    except ValueError:
+        return hoje - timedelta(days=89), hoje
+    if d2 < d1:
+        d1, d2 = d2, d1
+    return d1, min(d2, d1 + timedelta(days=3660))
+
+
+def _delta(a, b):
+    return None if a is None or b is None else round(a - b, 1)
+
+
+def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", comparar: bool = True) -> dict:
+    d1, d2 = periodo(preset, de, ate)
+    rs = _respostas(con, d1.isoformat(), d2.isoformat(), sessao)
+    cv, rp = _taxa(con, d1.isoformat(), d2.isoformat(), sessao)
+    atual = calcular(rs, cv, rp)
+    out = {"periodo": {"de": d1.isoformat(), "ate": d2.isoformat(), "preset": preset or "personalizado"}, "sessao": sessao, "atual": atual,
+           "serie": _serie(rs, d1, d2), "n_min": N_MIN, "nota_metodo": NOTA_METODO,
+           "sessoes": [r[0] for r in con.execute("SELECT DISTINCT sessao FROM pesquisa_resposta WHERE sessao IS NOT NULL AND sessao<>'' AND teste=0 ORDER BY sessao DESC LIMIT 200")],
+           "total_guardadas": con.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0],
+           "trechos": trechos(rs)}
+    if comparar:
+        dias = (d2 - d1).days + 1
+        p2, p1 = d1 - timedelta(days=1), d1 - timedelta(days=dias)
+        ra = _respostas(con, p1.isoformat(), p2.isoformat(), sessao)
+        cva, rpa = _taxa(con, p1.isoformat(), p2.isoformat(), sessao)
+        ant = calcular(ra, cva, rpa)
+        out["anterior"] = {"de": p1.isoformat(), "ate": p2.isoformat(), "n": ant["n"],
+                           "kpis": _kpis(ant)}
+        k1 = _kpis(atual)
+        out["deltas"] = {k: _delta(k1[k], out["anterior"]["kpis"][k]) for k in k1}
+    out["kpis"] = _kpis(atual)
+    return out
+
+
+def _kpis(a: dict) -> dict:
+    return {"n": a["n"], "satisfacao_media": a["satisfacao"]["media"], "satisfacao_pct45": a["satisfacao"]["pct45"], "nps": a["nps"]["valor"],
+            "taxa_resposta": (a.get("taxa_resposta") or {}).get("pct"), "voltaria": a["voltaria"]["pct45"], "dificuldade": a["dificuldade"]["pct"]}
+
+
+# ---------------------------------------------------------------- respostas abertas e trechos sem dado pessoal
+_PERMITIDOS = {"residencia joao marino", "joao marino", "sao paulo", "camp", "arquitetura moderna", "arquitetura moderna paulista",
+               "rio de janeiro", "belo horizonte", "minas gerais", "amigos da camp", "porto alegre", "santa catarina", "rio grande", "zona sul"}
+_RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+_RE_FONE = re.compile(r"(?:\(?\+?\d[\d\s().-]{7,}\d)")
+_RE_ARROBA = re.compile(r"(?<!\w)@\w{2,}")
+_RE_NOME = re.compile(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+(?:d[aeo]s?\s+)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)+")
+
+
+def limpar_pii(t: str) -> str:
+    """Tira e-mail, telefone, @perfil e sequências que parecem nome próprio (duas ou mais palavras com maiúscula)."""
+    t = _RE_EMAIL.sub("[e-mail]", str(t or ""))
+    t = _RE_FONE.sub("[telefone]", t)
+    t = _RE_ARROBA.sub("[perfil]", t)
+    return _RE_NOME.sub(lambda m: m.group(0) if _norm(m.group(0)) in _PERMITIDOS else "[nome]", t)
+
+
+def _cat_nps(v) -> str:
+    return "" if not isinstance(v, int) else ("promotor" if v >= 9 else ("neutro" if v >= 7 else "detrator"))
+
+
+def trechos(rs: list, n: int = 6) -> list:
+    """Trechos para o relatório (q4 e q20), sem dado pessoal, os mais completos primeiro."""
+    cands = []
+    for r in rs:
+        for ch in ("q4", "q20"):
+            t = r["v"].get(ch) or ""
+            if len(t) >= 20:
+                cands.append({"campo": ABERTAS[ch], "texto": limpar_pii(t)[:400], "nota": _cat_nps(r["v"].get("q3"))})
+    cands.sort(key=lambda c: -min(len(c["texto"]), 240))
+    vistos, out = set(), []
+    for c in cands:
+        if c["texto"] not in vistos:
+            vistos.add(c["texto"])
+            out.append(c)
+        if len(out) >= n:
+            break
+    return out
+
+
+def abertas(con, preset="trimestre", de="", ate="", sessao="", q="", nota="", tema="") -> dict:
+    d1, d2 = periodo(preset, de, ate)
+    out = []
+    temas = set()
+    for r in _respostas(con, d1.isoformat(), d2.isoformat(), sessao):
+        txts = {ch: r["v"][ch] for ch in ABERTAS if r["v"].get(ch)}
+        temas |= set(r["temas"])
+        if not txts:
+            continue
+        cat = _cat_nps(r["v"].get("q3"))
+        if nota and cat != nota:
+            continue
+        if tema and tema not in r["temas"]:
+            continue
+        if q and _norm(q) not in _norm(" ".join(txts.values())):
+            continue
+        out.append({"id": r["id"], "quando": r["quando"], "sessao": r["sessao"], "nps": r["v"].get("q3"), "nota": cat, "satisfacao": r["v"].get("q1"),
+                    "textos": [{"campo": ABERTAS[ch], "chave": ch, "texto": t} for ch, t in txts.items()], "temas": r["temas"]})
+    out.reverse()
+    return {"itens": out[:500], "total": len(out), "temas": sorted(temas)}
+
+
+# ---------------------------------------------------------------- telas e rotas (só admin e master)
+def _situacao(con) -> dict:
+    prob = _estado(con, "ultimo_problema")
+    sit, det, quando = (prob.split("|") + ["", "", ""])[:3] if prob else ("", "", "")
+    return {"ultima_busca": _estado(con, "ultima_busca"), "ultimo_erro": _estado(con, "ultimo_erro"), "sem_rota": _estado(con, "sem_rota") == "1",
+            "envio_ativo": _cfg(con, "pesquisa.envio_ativo", "0") == "1", "problema": sit, "problema_texto": det, "problema_em": quando,
+            "convites": con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE situacao='enviado'").fetchone()[0],
+            "respostas": con.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0], "versao_site": VERSAO_SITE, "template": TEMPLATE, "template_lembrete": TEMPLATE_LEMBRETE}
+
+
+@router.get("")
+def ver_painel(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", comparar: int = 1, u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        out = painel(con, preset, de, ate, sessao, bool(comparar))
+        out["situacao"] = _situacao(con)
+        return out
+    finally:
+        con.close()
+
+
+@router.get("/abertas")
+def ver_abertas(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", q: str = "", nota: str = "", tema: str = "",
+                u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        return abertas(con, preset, de, ate, sessao, q, nota if nota in ("promotor", "neutro", "detrator") else "", tema)
+    finally:
+        con.close()
+
+
+class Temas(BaseModel):
+    temas: list[str] = []
+
+
+@router.put("/respostas/{rid}/temas")
+def salvar_temas(rid: int, corpo: Temas, u: dict = Depends(auth.exige("admin"))) -> dict:
+    ts = []
+    for t in corpo.temas[:8]:
+        t = _txt(t, 40)
+        if t and t.lower() not in [x.lower() for x in ts]:
+            ts.append(t)
+    con = connect()
+    try:
+        n = con.execute("UPDATE pesquisa_resposta SET temas=? WHERE id=?", (json.dumps(ts, ensure_ascii=False), rid)).rowcount
+        if not n:
+            raise HTTPException(404, "Resposta não encontrada")
+        con.commit()
+        return {"ok": True, "temas": ts}
+    finally:
+        con.close()
+
+
+class Teste(BaseModel):
+    teste: bool = True
+
+
+@router.put("/respostas/{rid}/teste")
+def marcar_teste(rid: int, corpo: Teste, u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        if not con.execute("UPDATE pesquisa_resposta SET teste=? WHERE id=?", (1 if corpo.teste else 0, rid)).rowcount:
+            raise HTTPException(404, "Resposta não encontrada")
+        con.commit()
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@router.get("/mapa")
+def ver_mapa(u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Correspondência (padrão + editada) e os campos que chegaram sem correspondência."""
+    con = connect()
+    try:
+        ed = _mapa_editado(con)
+        sobra: dict = {}
+        for r in con.execute("SELECT campos FROM pesquisa_resposta ORDER BY id DESC LIMIT 500"):
+            _, s = normalizar(json.loads(r[0] or "[]"), ed)
+            for x in s:
+                k = x["key"] + "|" + x["rotulo"]
+                if k not in sobra:
+                    sobra[k] = dict(x, vezes=0)
+                sobra[k]["vezes"] += 1
+        return {"perguntas": [{"chave": k, "rotulo": p["rotulo"], "forma": p["forma"]} for k, p in PERGUNTAS.items() if p["forma"] not in ("escondido", "email")],
+                "editado": [{"origem": r[0], "chave": r[1], "por": r[2], "em": r[3]} for r in con.execute("SELECT origem, chave, por, em FROM pesquisa_mapa ORDER BY origem")],
+                "sem_correspondencia": sorted(sobra.values(), key=lambda x: -x["vezes"]), "formulario": {k: MAPA_PADRAO.get(k) for k in ("form_id", "edit_url", "public_url", "status")}}
+    finally:
+        con.close()
+
+
+class MapaItem(BaseModel):
+    key: str = ""
+    rotulo: str = ""
+    linha: bool = False
+    chave: str
+
+
+@router.put("/mapa")
+def salvar_mapa(corpo: MapaItem, u: dict = Depends(auth.exige("admin"))) -> dict:
+    if corpo.chave != "-" and corpo.chave not in PERGUNTAS:
+        raise HTTPException(400, "Chave desconhecida")
+    if corpo.key:
+        origem = "key:" + _txt(corpo.key, 80)
+    elif corpo.rotulo:
+        origem = ("linha:" if corpo.linha else "rotulo:") + _norm(corpo.rotulo)
+    else:
+        raise HTTPException(400, "Informe a chave do Tally ou o texto da pergunta")
+    con = connect()
+    try:
+        con.execute("INSERT OR REPLACE INTO pesquisa_mapa (origem, chave, por, em) VALUES (?,?,?, datetime('now'))", (origem, corpo.chave, "equipe"))
+        con.commit()
+        return {"ok": True, "origem": origem}
+    finally:
+        con.close()
+
+
+CFG_CHAVES = {"envio_ativo": ("pesquisa.envio_ativo", "bool"), "atraso_min": ("pesquisa.atraso_min", "int"), "lembrete_dias": ("pesquisa.lembrete_dias", "int"),
+              "janela_dias": ("pesquisa.janela_dias", "int"), "duracao_min": ("pesquisa.duracao_min", "int"), "tally_url": ("pesquisa.tally_url", "url"),
+              "retencao_meses": ("pesquisa.retencao_meses", "int"), "aviso_privacidade_url": ("pesquisa.aviso_privacidade_url", "url"), "coleta_min": ("pesquisa.coleta_min", "int"),
+              "prazo_resposta_dias": ("pesquisa.prazo_resposta_dias", "int"),
+              "retroativo_dias": ("pesquisa.retroativo_dias", "int")}
+
+
+def _cfg_tudo(con) -> dict:
+    out = {}
+    for k, (ch, t) in CFG_CHAVES.items():
+        v = _cfg(con, ch, "")
+        out[k] = (v == "1") if t == "bool" else (int(v) if t == "int" and v.strip().lstrip("-").isdigit() else v)
+    return out
+
+
+@router.get("/config")
+def ver_config(u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        out = {"config": _cfg_tudo(con), "situacao": _situacao(con), "site": None}
+        if _tem_site(con):
+            try:
+                r = _wp().h.get(ROTA_CONFIG)
+                if r.status_code == 404:
+                    out["site"] = {"sem_rota": True}
+                elif r.status_code < 400:
+                    d = r.json()
+                    out["site"] = {"segredo_configurado": bool(d.get("segredo_configurado")), "webhook_url": str(d.get("webhook_url") or ""),
+                                   "template_configurado": bool(d.get("template_configurado")), "lembrete_configurado": bool(d.get("lembrete_configurado"))}
+            except Exception as e:  # noqa: BLE001
+                out["site"] = {"erro": type(e).__name__}
+        return out
+    finally:
+        con.close()
+
+
+class Config(BaseModel):
+    envio_ativo: bool | None = None
+    atraso_min: int | None = None
+    lembrete_dias: int | None = None
+    janela_dias: int | None = None
+    duracao_min: int | None = None
+    tally_url: str | None = None
+    retencao_meses: int | None = None
+    aviso_privacidade_url: str | None = None
+    coleta_min: int | None = None
+    prazo_resposta_dias: int | None = None
+    retroativo_dias: int | None = None
+    segredo: str | None = None          # vai direto ao site; o painel não guarda nem registra
+
+
+LIMITES = {"atraso_min": (0, 7 * 24 * 60), "lembrete_dias": (0, 30), "janela_dias": (1, 60), "duracao_min": (0, 600), "retencao_meses": (1, 120), "coleta_min": (0, 1440), "prazo_resposta_dias": (0, 60), "retroativo_dias": (1, 366)}
+
+
+@router.put("/config")
+def salvar_config(corpo: Config, u: dict = Depends(auth.exige("admin"))) -> dict:
+    d = corpo.model_dump(exclude_none=True)
+    segredo = d.pop("segredo", None)
+    con = connect()
+    try:
+        for k, v in d.items():
+            ch, t = CFG_CHAVES[k]
+            if t == "int":
+                lo, hi = LIMITES[k]
+                if not lo <= int(v) <= hi:
+                    raise HTTPException(400, f"{k}: use um número de {lo} a {hi}")
+                v = str(int(v))
+            elif t == "bool":
+                v = "1" if v else "0"
+            else:
+                v = str(v).strip()
+                p = urlsplit(v)
+                if v and (p.scheme != "https" or not p.netloc or "@" in v):
+                    raise HTTPException(400, f"{k}: use um endereço https")
+            con.execute("UPDATE configuracao SET valor=? WHERE chave=?", (v, ch))
+        con.commit()
+        site = None
+        if segredo is not None:
+            s = segredo.strip()
+            r = _wp().h.post(ROTA_CONFIG, json={"apagar_segredo": 1} if not s else {"segredo": s})
+            if r.status_code == 404:
+                raise HTTPException(409, f"O site ainda não recebe a pesquisa: avise quem cuida do site (plugin da CAMP {VERSAO_SITE} ou mais novo). Nada foi gravado no site.")
+            if r.status_code >= 400:
+                try:
+                    msg = str(r.json().get("message") or "")
+                except Exception:  # noqa: BLE001
+                    msg = ""
+                raise HTTPException(400, msg or f"O site respondeu {r.status_code}")
+            site = {"segredo_configurado": bool(r.json().get("segredo_configurado"))}
+        registrar(logging.INFO, "pesquisa_config", "Configuração da pesquisa alterada", campos=",".join(sorted(d)) + (",segredo" if segredo is not None else ""))
+        return {"ok": True, "config": _cfg_tudo(con), "site": site}
+    finally:
+        con.close()
+
+
+@router.get("/convites")
+def ver_convites(u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Quem receberia agora (simulação, nada sai) e os últimos convites. E-mail só mascarado."""
+    con = connect()
+    try:
+        prev = [{"sessao": e["sessao"], "nome": e["nome"], "email": _mascara(e["email"]), "quando": e["quando"], "base": e["base"],
+                 "pessoa": e["pessoa"], "ingresso": e["ingresso"]} for e in elegiveis(con)]
+        lem = [{"sessao": l["sessao"], "nome": l["nome"], "email": _mascara(l["email"])} for l in lembretes(con)]
+        ult = [dict(retroativo=bool(r["retroativo"]), sessao=r["sessao"], enviado_em=r["enviado_em"], lembrete_em=r["lembrete_em"], situacao=r["situacao"], respondido=bool(r["respondido_em"]),
+                    base=r["base"], erro=r["erro"] or "") for r in con.execute("SELECT * FROM pesquisa_convite ORDER BY COALESCE(enviado_em, criado_em) DESC LIMIT 100")]
+        return {"receberiam": prev, "lembretes": lem, "oferta": oferta(con), "ultimos": ult, "envio_ativo": _cfg(con, "pesquisa.envio_ativo", "0") == "1", "situacao": _situacao(con)}
+    finally:
+        con.close()
+
+
+@router.get("/retroativo")
+def ver_retroativo(u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        out = retroativo_previa(con)
+        out["oferta"] = oferta(con)
+        return out
+    finally:
+        con.close()
+
+
+class Retroativo(BaseModel):
+    enviar: bool = False
+
+
+@router.post("/retroativo")
+def pedir_retroativo(corpo: Retroativo, tarefas: BackgroundTasks, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Sem `enviar`: simulação (nada sai). Com `enviar`: põe na fila e começa em segundo plano (TR35 agora, lembrete TR36 depois)."""
+    con = connect()
+    try:
+        prev = retroativo_previa(con)
+        if not corpo.enviar:
+            return dict(prev, simulado=True)
+        if not _tem_site(con):
+            raise HTTPException(409, "O painel ainda não tem a senha do site")
+        if not prev["total"]:
+            return dict(prev, simulado=False, na_fila=0)
+        _estado_set(con, "retro_pendente", "1")
+        _estado_set(con, "retro_inicio", _fmt(_agora()))
+        con.commit()
+        registrar(logging.INFO, "pesquisa_retroativo", "Convites para visitas anteriores na fila", total=prev["total"], sessoes=len(prev["sessoes"]))
+    finally:
+        con.close()
+    tarefas.add_task(enviar_retroativo_fundo)
+    return dict(prev, simulado=False, na_fila=prev["total"], pendente=True)
+
+
+@router.post("/sincronizar")
+def sincronizar(u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        if not _tem_site(con):
+            raise HTTPException(409, "O painel ainda não tem a senha do site")
+        return coletar(con)
+    finally:
+        con.close()
+
+
+class Limpeza(BaseModel):
+    aplicar: bool = False
+
+
+@router.post("/limpar")
+def limpar(corpo: Limpeza, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """LGPD: respostas mais antigas que `pesquisa.retencao_meses`. Sem aplicar: só conta (simulação)."""
+    con = connect()
+    try:
+        meses = max(1, _cfg_int(con, "pesquisa.retencao_meses", 24))
+        corte = _fmt(_agora() - timedelta(days=round(meses * 30.44)))
+        n = con.execute("SELECT COUNT(*) FROM pesquisa_resposta WHERE respondida_em < ?", (corte,)).fetchone()[0]
+        nc = con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE COALESCE(enviado_em, criado_em) < ?", (corte,)).fetchone()[0]
+        if corpo.aplicar:
+            con.execute("DELETE FROM pesquisa_resposta WHERE respondida_em < ?", (corte,))
+            con.execute("DELETE FROM pesquisa_convite WHERE COALESCE(enviado_em, criado_em) < ?", (corte,))
+            con.commit()
+            registrar(logging.INFO, "pesquisa_limpeza", "Respostas antigas da pesquisa apagadas", respostas=n, convites=nc)
+        return {"aplicado": corpo.aplicar, "respostas": n, "convites": nc, "corte": corte[:10], "meses": meses}
+    finally:
+        con.close()
+
+
+def desligar_pessoa(con, email: str) -> int:
+    """LGPD (apagar pessoa; chamar ANTES de anonimizar os ingressos): o convite deixa de apontar para o ingresso da pessoa (a resposta
+    fica, anônima: o painel não guarda e-mail de resposta; o site apaga o dele). Não faz commit."""
+    em = (email or "").strip().lower()
+    if not em:
+        return 0
+    try:
+        n = con.execute("UPDATE pesquisa_convite SET ingresso_site_id=-ingresso_site_id WHERE ingresso_site_id > 0 AND ingresso_site_id IN "
+                        "(SELECT site_id FROM ingresso WHERE lower(email)=?)", (em,)).rowcount
+        for sid, pn in list(con.execute("SELECT site_id, n FROM ingresso_pessoa WHERE lower(email)=?", (em,))):
+            n += con.execute("UPDATE pesquisa_convite SET ingresso_site_id=? WHERE ingresso_site_id=? AND pessoa_n=?", (-sid, sid, pn)).rowcount
+        return n
+    except Exception:  # noqa: BLE001  (banco sem a migração 270)
+        return 0
+
+
+# ---------------------------------------------------------------- exportações
+def _cel(v):
+    if v is None:
+        return "n insuficiente"
+    return str(v).replace(".", ",") if isinstance(v, float) else v
+
+
+def _linhas_agregadas(p: dict) -> list:
+    a = p["atual"]
+    L = [("Período", f"{p['periodo']['de']} a {p['periodo']['ate']}", "", ""), ("Respostas (n)", a["n"], "", "")]
+    L += [("Satisfação geral (média 1–5)", _cel(a["satisfacao"]["media"]), a["satisfacao"]["n"], ""),
+          ("Satisfação geral: % notas 4 e 5", _cel(a["satisfacao"]["pct45"]), a["satisfacao"]["n"], ""),
+          ("NPS", _cel(a["nps"]["valor"]), a["nps"]["n"], f"promotores {a['nps']['promotores']} · neutros {a['nps']['neutros']} · detratores {a['nps']['detratores']}"),
+          ("Voltaria: % notas 4 e 5", _cel(a["voltaria"]["pct45"]), a["voltaria"]["n"], ""),
+          ("Alguma dificuldade de acesso (%)", _cel(a["dificuldade"]["pct"]), a["dificuldade"]["n"], "")]
+    if a.get("taxa_resposta"):
+        L.append(("Taxa de resposta (%)", _cel(a["taxa_resposta"]["pct"]), a["taxa_resposta"]["convites"], f"{a['taxa_resposta']['respondidos']} responderam"))
+    for x in a["aspectos"]:
+        L.append((f"Aspecto: {x['rotulo']} (média)", _cel(x["media"]), x["n"], f"não se aplica: {x['na']}"))
+    for x in a["impacto"]:
+        L.append((f"Impacto: {x['rotulo']} (% concorda)", _cel(x["concorda"]), x["n"], f"não sei avaliar: {x['nao_sei']}"))
+    for d in a["distribuicoes"] + list(a["canais"].values()):
+        for i in d["itens"]:
+            L.append((f"{d['titulo']}: {i['rotulo']}", _cel(i["pct"]), d["n"], f"{i['n']} respostas"))
+    for t in a["dificuldade"]["tipos"]:
+        L.append((f"Dificuldade: {t['rotulo']}", _cel(t["pct"]), a["dificuldade"]["n"], f"{t['n']} respostas"))
+    for nome, ch in (("Município", "municipios"), ("Estado", "ufs"), ("País", "paises")):
+        for i in a["geografia"][ch]:
+            L.append((f"{nome}: {i['rotulo']}", _cel(i["pct"]), a["geografia"]["n"], f"{i['n']} respostas"))
+    return L
+
+
+@router.get("/agregados.csv")
+def agregados_csv(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", u: dict = Depends(auth.exige("admin"))):
+    con = connect()
+    try:
+        p = painel(con, preset, de, ate, sessao, False)
+    finally:
+        con.close()
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["Indicador", "Valor", "Base (n)", "Observação"])
+    w.writerows(_linhas_agregadas(p))
+    w.writerow([])
+    w.writerow(["Nota de método", NOTA_METODO, "", ""])
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="pesquisa-indicadores-{p["periodo"]["de"]}-{p["periodo"]["ate"]}.csv"'})
+
+
+@router.get("/agregados.xlsx")
+def agregados_xlsx(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", u: dict = Depends(auth.exige("admin"))):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    con = connect()
+    try:
+        p = painel(con, preset, de, ate, sessao, False)
+    finally:
+        con.close()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Indicadores"
+    ws.append(["Indicador", "Valor", "Base (n)", "Observação"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for l in _linhas_agregadas(p):
+        ws.append([x if not isinstance(x, str) or not re.fullmatch(r"-?\d+,\d+", x) else float(x.replace(",", ".")) for x in l])
+    ws.column_dimensions["A"].width = 60
+    ws.column_dimensions["D"].width = 50
+    ws2 = wb.create_sheet("Série")
+    ws2.append(["Período", "Respostas", "Satisfação média", "NPS"])
+    for pt in p["serie"]["pontos"]:
+        ws2.append([pt["rotulo"], pt["n"], pt["satisfacao"], pt["nps"]])
+    ws3 = wb.create_sheet("Método")
+    ws3.append([NOTA_METODO])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="pesquisa-indicadores-{p["periodo"]["de"]}-{p["periodo"]["ate"]}.xlsx"'})
+
+
+@router.get("/respostas.csv")
+def respostas_csv(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", u: dict = Depends(auth.exige("admin"))):
+    """Uma linha por resposta, nas chaves estáveis. Sem e-mail (o painel não guarda) e sem o token do convite."""
+    con = connect()
+    try:
+        d1, d2 = periodo(preset, de, ate)
+        rs = _respostas(con, d1.isoformat(), d2.isoformat(), sessao)
+    finally:
+        con.close()
+    chaves = [k for k, p in PERGUNTAS.items() if p["forma"] not in ("escondido", "email")]
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["respondida_em", "sessao", *chaves, "temas"])
+    for r in rs:
+        w.writerow([r["quando"], r["sessao"], *[("; ".join(v) if isinstance(v := r["v"].get(k, ""), list) else ("Não se aplica" if v == "na" else v)) for k in chaves],
+                    ", ".join(r["temas"])])
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="pesquisa-respostas-{d1}-{d2}.csv"'})

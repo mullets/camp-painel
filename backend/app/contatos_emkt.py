@@ -39,7 +39,7 @@ ROTA = "/wp-json/camp/v1/painel/emkt"
 SITUACOES = ("inscrito", "pendente", "erro", "cancelou")
 ORIGENS = {"inscricao": "Inscrição em curso", "interesse": "Avise-me da próxima turma", "download": "Cadastro de download",
            "apoio": "Amigos e adoções", "pedido": "Pedido do acervo", "agendamento": "Visita ou biblioteca", "contato": "Contato",
-           "equipamento": "Doação de equipamento", "outro": "Formulário do site"}
+           "equipamento": "Doação de equipamento", "pesquisa": "Pesquisa de visita", "outro": "Formulário do site"}
 
 
 def _aceitou(valor) -> bool:
