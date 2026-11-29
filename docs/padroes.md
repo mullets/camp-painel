@@ -233,6 +233,7 @@ O painel não bloqueia a publicação só porque os direitos de um fundo estão 
   pessoa**, **uso único**, **não acumula com o desconto de Amigo (vale o maior)**; nasce DESLIGADA (o Rafael liga na tela). Um código por convite
   da pesquisa (resposta válida, nunca teste nem anônima). Rafael: "Deixe claro que se responde ganhará o voucher para usar."
 - O painel é o dono dos códigos; o site guarda só o hash. Código `PREFIXO-XXXX-XXXX` (Crockford, sem I/L/O/U; digitar O, I ou L funciona).
-- Hoje o site aplica o código só na compra de **ingressos**; "todas" fica para quando cursos e cobranças aceitarem código.
+- Onde vale (Rafael, opção 2): **ingressos de visitas, cursos e inscrições pagas e cobranças avulsas de atividade** — nunca Amigos, doações
+  nem patrocínios. Curso pago é cobrado por cobrança avulsa (finalidade "Curso ou inscrição paga"); a campanha da pesquisa vale nos três.
 - E-mail do código: **TR37 "Voucher de desconto"** (sai pelo site, pelo Sender). Assunto sugerido: "Seu código de 7% de desconto na CAMP".
 

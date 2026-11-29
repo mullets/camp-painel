@@ -124,6 +124,10 @@ def _tem_site(con) -> bool:
 
 
 # ---------------------------------------------------------------- busca no site (site → painel)
+def _cols_tabela(con) -> set:
+    return {c[1] for c in con.execute("PRAGMA table_info(ingresso)")}
+
+
 def _gravar(con, x: dict) -> int:
     """Grava/atualiza um ingresso vindo do site. Devolve 1 se era novo. Linha anonimizada aqui não recebe os dados pessoais de volta."""
     sid = _int(x.get("id"))
@@ -160,6 +164,9 @@ def _gravar(con, x: dict) -> int:
     for k in ("entrada_em", "ultima_entrada_em"):                # contrato 1.40 (OPCIONAL, CAMP-PESQUISA): entrada confirmada na portaria
         if k in x:
             vals[k] = _utc(x.get(k)) or None
+    if "voucher" in x and "voucher" in _cols_tabela(con):          # contrato 1.40/1.41 (OPCIONAL, CAMP-VOUCHER): código de desconto usado
+        v = x.get("voucher") if isinstance(x.get("voucher"), dict) else None
+        vals["voucher"] = json.dumps({k: v.get(k) for k in ("final", "campanha", "pct", "valor_desconto")}, ensure_ascii=False) if v else None
     if isinstance(x.get("historico"), list):
         vals["historico"] = json.dumps([_txt(h, 300) for h in x["historico"][-40:]], ensure_ascii=False)
     if isinstance(x.get("aviso_equipe"), list):                # avisos à equipe por wp_mail (o destinatário é a equipe, não o comprador)
@@ -389,6 +396,7 @@ def _linha(r, amigos: dict | None = None) -> dict:
             "nome": r["nome"] or "", "email": r["email"] or "", "telefone": r["telefone"] or "", "pessoas": r["pessoas"], "entraram": r["entraram"],
             "bruto": round((r["preco"] or 0) * (r["pessoas"] or 0), 2), "total": r["total"] or 0.0,
             "desconto": d_amigo, "desconto_meia": d_meia,
+            "voucher": json.loads(r["voucher"]) if "voucher" in ks and r["voucher"] else None,   # CAMP-VOUCHER: {final, campanha, pct, valor_desconto}
             "amigo": f"{CATEGORIAS.get((dc or {}).get('categoria', ''), (dc or {}).get('categoria', ''))} ({(dc or {}).get('pct', 0)}%)" if dc else "",
             "meio": "" if r["situacao"] == "gratuito" else MEIOS.get(meio, meio), "situacao": r["situacao"], "situacao_nome": SITUACOES.get(r["situacao"], r["situacao"]),
             "codigo": r["codigo"] or "", "link": r["link"] or "", "modo": r["modo"] or "", "confirmado_em": r["confirmado_em"] or "", "criado_em": r["criado_em"] or "",

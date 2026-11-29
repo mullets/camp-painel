@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS voucher_campanha (
   motivo        TEXT NOT NULL DEFAULT '',                -- o porquê (interno, na tela)
   motivo_email  TEXT NOT NULL DEFAULT '',                -- a frase do porquê no e-mail ({{motivo}}): "por responder a pesquisa…"
   pct           INTEGER NOT NULL CHECK (pct BETWEEN 1 AND 100),
-  vale          TEXT NOT NULL DEFAULT 'ingressos',     -- ingressos | todas (só o que o site sabe aplicar)
+  vale          TEXT NOT NULL DEFAULT 'ingressos,cursos,cobrancas', -- lista: ingressos (visitas) , cursos (cursos e inscrições pagas) , cobrancas (cobranças avulsas de atividade)
   inicio        TEXT,                                  -- AAAA-MM-DD (opcional)
   fim           TEXT,                                  -- AAAA-MM-DD (opcional)
   dias_validade INTEGER,                               -- validade de cada código: N dias depois de emitido (opcional)
@@ -51,9 +51,15 @@ INSERT OR IGNORE INTO voucher_campanha (slug, nome, motivo, motivo_email, pct, v
   ('pesquisa-visita-jm', 'Resposta à pesquisa — visita Residência João Marino',
    'Quem responde a pesquisa de público da visita à Residência João Marino ganha 7% em uma próxima atividade (Rafael, 29/11/2026).',
    'por responder a pesquisa da visita à Residência João Marino',
-   7, 'ingressos', 180, 1, 'CAMP', 0, 0, 'migração 271');
+   7, 'ingressos,cursos,cobrancas', 180, 1, 'CAMP', 0, 0, 'migração 271');
 
 INSERT OR IGNORE INTO configuracao (chave, valor, descricao, sensivel) VALUES
   ('vouchers.campanha_pesquisa', 'pesquisa-visita-jm', 'Campanha de voucher dada a quem responde a pesquisa de visita (slug).', 0),
   ('vouchers.link_atividades', 'https://camp.arq.br/', 'Página com as próximas atividades da CAMP, no e-mail do código de desconto (TR37, {{link_atividades}}).', 0),
   ('vouchers.coleta_min', '10', 'De quantos em quantos minutos o painel manda os códigos novos ao site e lê os usados (0 desliga).', 0);
+
+-- Contrato 1.41 (OPCIONAL): o código usado, como o site devolve (sem o código; só final, %, desconto). ADD COLUMN repetido é pulado.
+ALTER TABLE ingresso ADD COLUMN voucher TEXT;                    -- JSON {final, campanha, pct, valor_desconto} da compra
+ALTER TABLE cobranca_avulsa ADD COLUMN voucher TEXT;             -- JSON {final, campanha, pct, valor_desconto, valor_sem, por}
+ALTER TABLE cobranca_avulsa ADD COLUMN link_codigo TEXT;         -- página do site onde quem paga digita um código ('' se não cabe)
+ALTER TABLE cobranca_avulsa ADD COLUMN voucher_codigo_id INTEGER; -- código que a equipe aplicou ao criar (voucher_codigo.id), para reenviar

@@ -24538,7 +24538,7 @@ def filho(modo):
         # envio ao site só do hash, leitura do uso, cancelar reenvia, recompensa da pesquisa uma vez por convite (oferta_pesquisa,
         # recompensar_resposta), e-mail TR37 pedido ao site com as 7 variáveis, sem o modelo = código emitido e a frase, papéis, CSV, LGPD.
         init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
-        import hashlib as _h, re as _re
+        import hashlib as _h, re as _re, json as _jv
         from fastapi.testclient import TestClient
         from app import auth, vouchers as vc, lgpd, emails_enviados
         from app.main import app
@@ -24546,7 +24546,7 @@ def filho(modo):
         def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
         c = connect()
         camp = dict(c.execute("SELECT * FROM voucher_campanha WHERE slug='pesquisa-visita-jm'").fetchone() or {})
-        ver("migração 271: campanha da pesquisa 7%, 180 dias, 1 por pessoa, não acumula, DESLIGADA", (camp.get("pct"), camp.get("dias_validade"), camp.get("limite_pessoa"), camp.get("acumula"), camp.get("ativa"), camp.get("vale")) == (7, 180, 1, 0, 0, "ingressos")
+        ver("migração 271: campanha da pesquisa 7%, 180 dias, 1 por pessoa, não acumula, DESLIGADA, vale em ingressos, cursos e cobranças", (camp.get("pct"), camp.get("dias_validade"), camp.get("limite_pessoa"), camp.get("acumula"), camp.get("ativa"), camp.get("vale")) == (7, 180, 1, 0, 0, "ingressos,cursos,cobrancas")
             and camp.get("motivo_email") == "por responder a pesquisa da visita à Residência João Marino", camp)
         ver("migração 271: configurações (campanha da pesquisa, link das atividades, ritmo) e nenhuma sensível",
             {r[0]: (r[1], r[2]) for r in c.execute("SELECT chave, valor, sensivel FROM configuracao WHERE chave LIKE 'vouchers.%'")} == {"vouchers.campanha_pesquisa": ("pesquisa-visita-jm", 0), "vouchers.link_atividades": ("https://camp.arq.br/", 0), "vouchers.coleta_min": ("10", 0)})
@@ -24588,7 +24588,7 @@ def filho(modo):
         L = x.get("/api/vouchers").json()
         ver("tela: campanha da pesquisa listada com o motivo, totais zerados e o modelo TR37", any(k["slug"] == "pesquisa-visita-jm" and "pesquisa" in k["motivo"] for k in L["campanhas"]) and L["totais"]["emitidos"] == 0 and "TR37" in L["modelo_email"], L.get("totais"))
         ver("validação: % fora de 1–100, onde vale desconhecido, fim antes do início (4xx)", all(x.post("/api/vouchers", json=dict({"nome": "Teste", "pct": 10}, **k)).status_code in (400, 422) for k in ({"pct": 0}, {"pct": 101}, {"vale": "x"}, {"inicio": "2027-02-01", "fim": "2027-01-01"})))
-        CJ = {"nome": "Resposta à pesquisa — visita Residência João Marino", "motivo": camp["motivo"], "motivo_email": camp["motivo_email"], "pct": 7, "vale": "ingressos", "dias_validade": 180, "limite_pessoa": 1, "prefixo": "CAMP", "acumula": False, "ativa": True}
+        CJ = {"nome": "Resposta à pesquisa — visita Residência João Marino", "motivo": camp["motivo"], "motivo_email": camp["motivo_email"], "pct": 7, "vale": ["ingressos", "cursos", "cobrancas"], "dias_validade": 180, "limite_pessoa": 1, "prefixo": "CAMP", "acumula": False, "ativa": True}
         r_ = x.put(f"/api/vouchers/{camp['id']}", json=CJ)
         ver("ligar a campanha da pesquisa pela tela", r_.status_code == 200 and r_.json()["ativa"] == 1, r_.text[:200])
         ver("oferta_pesquisa: {pct: 7, validade_meses: 6}", vc.oferta_pesquisa(c) == {"pct": 7, "validade_meses": 6}, vc.oferta_pesquisa(c))
@@ -24603,11 +24603,11 @@ def filho(modo):
         push = [ch for ch in chamadas if ch[1] == vc.ROTA]
         it = (push[0][2]["codigos"][0] if push else {})
         ver("ao site vai só o hash (nunca o código nem o e-mail), com %, onde vale e fim do dia da validade", push and it.get("hash") == vc.hash_codigo(k1["codigo"]) and it.get("final") == k1["codigo"][-4:] and it.get("pct") == 7 and it.get("acumula") == 0
-            and k1["codigo"] not in str(push) and "bia@" not in str(push) and it.get("fim") == vc._ts_fim(k1["valido_ate"]), it)
+            and k1["codigo"] not in str(push) and "bia@" not in str(push) and it.get("fim") == vc._ts_fim(k1["valido_ate"]) and it.get("vale") == ["ingressos", "cursos", "cobrancas"], it)
         em = [ch for ch in chamadas if ch[1] == vc.ROTA + "/email"]
         V = (em[0][2] if em else {}).get("variaveis") or {}
         ver("e-mail TR37 pedido ao site com as 7 variáveis (nome, codigo, desconto, validade, onde_vale, motivo, link_atividades)", em and sorted(V) == sorted(["nome", "codigo", "desconto", "validade", "onde_vale", "motivo", "link_atividades"])
-            and V["nome"] == "Bia" and V["codigo"] == k1["codigo"] and V["desconto"] == "7%" and _re.fullmatch(r"\d\d/\d\d/\d{4}", V["validade"]) and V["motivo"] == camp["motivo_email"] and V["link_atividades"] == "https://camp.arq.br/" and em[0][2]["para"] == "bia@x.com", V)
+            and V["nome"] == "Bia" and V["codigo"] == k1["codigo"] and V["desconto"] == "7%" and _re.fullmatch(r"\d\d/\d\d/\d{4}", V["validade"]) and V["motivo"] == camp["motivo_email"] and V["onde_vale"] == "visitas, cursos e outras atividades pagas da CAMP" and V["link_atividades"] == "https://camp.arq.br/" and em[0][2]["para"] == "bia@x.com", V)
         ver("sem o modelo TR37: o código fica emitido e a linha diz o que falta", "TR37" in (k1.get("email_erro") or "") and "Modelos do Sender" in k1["email_erro"] and not k1.get("email_enviado_em") and k1.get("situacao") == "emitido", k1.get("email_erro"))
         r2 = vc.recompensar_resposta(c, "conv-1", 901)
         ver("o mesmo convite não ganha outro código (idempotente)", not r2["emitido"] and c.execute("SELECT COUNT(*) FROM voucher_codigo").fetchone()[0] == 1, r2)
@@ -24648,6 +24648,58 @@ def filho(modo):
         ver("totais: emitidos, usados, cancelados e R$ concedido", (T["emitidos"], T["usados"], T["cancelados"], T["desconto_concedido"]) == (4, 1, 1, 8.4), T)
         csv_ = x.get(f"/api/vouchers/exportar.csv?campanha={camp['id']}")
         ver("CSV: códigos, situação, e-mail mascarado, desconto com vírgula", csv_.status_code == 200 and k1["codigo"] in csv_.text and "b***@x.com" in csv_.text and "bia@x.com" not in csv_.text and "8,40" in csv_.text, csv_.text[:200])
+        # ---- contrato 1.41: onde vale em lista; cobrança avulsa (curso/serviço) com código aplicado pela equipe; Financeiro e ingresso
+        ver("onde vale: só ingressos → 'visitas guiadas da CAMP'; as três → frase única", vc.onde_vale_texto("ingressos") == "visitas guiadas da CAMP" and vc.onde_vale_texto("todas") == vc.ONDE_TODOS)
+        r_ = x.post("/api/vouchers", json={"nome": "Só visitas", "motivo": "teste", "pct": 10, "vale": ["ingressos"], "dias_validade": 30, "limite_pessoa": 0, "ativa": True})
+        so_ing = r_.json() if r_.status_code == 200 else {}
+        ver("campanha nova só para ingressos (lista)", r_.status_code == 200 and so_ing.get("vale") == "ingressos", r_.text[:200])
+        ver("onde vale vazio: 400", x.post("/api/vouchers", json={"nome": "Nada", "motivo": "x", "pct": 5, "vale": []}).status_code == 400)
+        k_ing = x.post(f"/api/vouchers/{so_ing.get('id')}/emitir", json={"quantidade": 1}).json()["codigos"][0]
+        k_cur = x.post(f"/api/vouchers/{camp['id']}/emitir", json={"quantidade": 1}).json()["codigos"][0]
+        from app import cobrancas as cb, financeiro as fin, ingressos as ig
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)"); c.commit()
+        cb._wp = lambda: WPF()
+        def cob_site(corpo):
+            sid = 800 + int(corpo["ref_painel"].split("-")[-1])
+            v_ = {"final": corpo["codigo_desconto"][-4:], "campanha": "pesquisa-visita-jm", "pct": 7, "valor_desconto": round(corpo["valor"] * 0.07, 2), "valor_sem": corpo["valor"], "por": "painel"} if corpo.get("codigo_desconto") else None
+            return Resp(200, {"ok": True, "criado": True, "id": sid, "registro": {"id": sid, "ref_painel": corpo["ref_painel"], "external_reference": f"CAMP-COB-{sid}", "situacao": "aberta",
+                              "valor": round(corpo["valor"] - (v_["valor_desconto"] if v_ else 0), 2), "link": f"https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=p{sid}",
+                              "voucher": v_, "link_codigo": "" if v_ else f"https://camp.arq.br/cobranca/codigo/?ref=CAMP-COB-{sid}&k=abc", "mp": {"titulo": "CAMP · Curso"}}})
+        SITE[("POST", cb.ROTA)] = cob_site
+        SITE[("POST", vc.ROTA)] = lambda j: Resp(200, {"ok": True, "gravados": len(j["codigos"]), "erros": [], "total": 9})
+        NOVA = {"nome": "Bia Souza", "email": "bia2@x.com", "valor": 500, "finalidade": "curso", "descricao": "Oficina de desenho – inscrição"}
+        r_ = x.post("/api/cobrancas", json=dict(NOVA, finalidade="doacao", codigo_desconto=k_cur))
+        ver("cobrança de doação com código: 400 (não vale para doações e patrocínios), nada criado", r_.status_code == 400 and "doações" in r_.text and not c.execute("SELECT COUNT(*) FROM cobranca_avulsa").fetchone()[0], r_.text[:200])
+        r_ = x.post("/api/cobrancas", json=dict(NOVA, codigo_desconto=k_ing))
+        ver("código de campanha só de ingressos num curso: 400", r_.status_code == 400 and "não vale para cursos" in r_.text, r_.text[:200])
+        chamadas.clear()
+        r_ = x.post("/api/cobrancas", json=dict(NOVA, codigo_desconto=k_cur.lower()))
+        cobj = (r_.json() or {}).get("cobranca") or {}
+        ordem = [ch[1] for ch in chamadas if ch[0] == "POST"]
+        ver("curso com código: o painel manda o hash antes e o código só na criação; o site devolve o valor com desconto", r_.status_code == 200 and ordem[:2] == [vc.ROTA, cb.ROTA]
+            and [ch for ch in chamadas if ch[1] == cb.ROTA][0][2].get("codigo_desconto") == k_cur and cobj.get("valor") == 465.0, (r_.text[:300], ordem))
+        ver("cobrança mostra o código (final, %, valor sem) e não tem página de código", (cobj.get("voucher") or {}).get("final") == k_cur[-4:] and cobj["voucher"]["valor_sem"] == 500 and cobj.get("link_codigo") == "" and k_cur not in _jv.dumps(cobj), cobj.get("voucher"))
+        r_ = x.post("/api/cobrancas", json=dict(NOVA, finalidade="servico", descricao="Visita técnica"))
+        cob2 = (r_.json() or {}).get("cobranca") or {}
+        ver("serviço sem código: link da página onde quem paga digita o código, também no texto do WhatsApp", "cobranca/codigo/" in cob2.get("link_codigo", "") and "código de desconto" in cob2.get("mensagem", ""), cob2.get("mensagem", "")[:300])
+        # paga → Financeiro mostra o desconto
+        c.execute("UPDATE cobranca_avulsa SET situacao='paga', mp_pagamento_id='77', valor_pago=465, pago_em='2026-12-01 13:00:00' WHERE id=?", (cobj["id"],)); c.commit()
+        fpg, _s = fin._de_cobrancas(c, False)
+        fl = [p_ for p_ in fpg if p_["ref"] == cobj["extrato"]["external_reference"]]
+        ver("Financeiro: cobrança paga com o valor com desconto e a descrição diz o código", fl and fl[0]["valor"] == 465 and "código de desconto de 7%" in fl[0]["descricao"] and "R$ 35,00" in fl[0]["descricao"], fl[:1])
+        ig._gravar(c, {"id": 5501, "ref": "CAMP-INGRESSO-JM-5501", "data": "2026-12-05", "hora": "10:00", "nome": "Ana", "email": "ana@x.com", "pessoas": 2, "preco": 60, "total": 111.6,
+                       "situacao": "pago", "pagamentos": [{"id": "m1", "valor": 111.6, "status": "approved", "data": "2026-12-01T10:00:00Z"}],
+                       "voucher": {"final": "CD34", "campanha": "pesquisa-visita-jm", "pct": 7, "valor_desconto": 8.4, "hash": "x" * 64}}); c.commit()
+        rw = c.execute("SELECT * FROM ingresso WHERE site_id=5501").fetchone()
+        ver("ingresso guarda o código usado (sem o hash) e a linha mostra", ig._linha(rw)["voucher"] == {"final": "CD34", "campanha": "pesquisa-visita-jm", "pct": 7, "valor_desconto": 8.4})
+        fi, _s = fin._de_ingressos(c)
+        ver("Financeiro: ingresso pago com código diz o desconto", any("código de desconto de 7%" in p_["descricao"] and p_["valor"] == 111.6 for p_ in fi), [p_["descricao"] for p_ in fi][:2])
+        SITE[("POST", vc.ROTA)] = Resp(404, {"code": "rest_no_route"})
+        k_cur2 = x.post(f"/api/vouchers/{camp['id']}/emitir", json={"quantidade": 1}).json()["codigos"][0]
+        n0_ = c.execute("SELECT COUNT(*) FROM cobranca_avulsa").fetchone()[0]
+        r_ = x.post("/api/cobrancas", json=dict(NOVA, codigo_desconto=k_cur2))
+        ver("site sem a rota de códigos: a cobrança com código NÃO é criada (sairia sem o desconto)", r_.status_code == 400 and "1.56.0" in r_.text and c.execute("SELECT COUNT(*) FROM cobranca_avulsa").fetchone()[0] == n0_, r_.text[:200])
+        SITE[("POST", vc.ROTA)] = lambda j: Resp(200, {"ok": True, "gravados": len(j["codigos"]), "erros": [], "total": 9})
         # ---- site antigo
         c.execute("UPDATE voucher_codigo SET enviado_site=0 WHERE id=?", (k1["id"],)); c.commit()
         SITE.clear()
@@ -27485,7 +27537,7 @@ else:
     for l in out.splitlines():
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Vouchers: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
-    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 40, "Vouchers: todas as verificações rodaram")
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 52, "Vouchers: todas as verificações rodaram")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S)"))
 sys.exit(1 if falhas else 0)

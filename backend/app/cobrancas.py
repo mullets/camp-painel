@@ -46,6 +46,7 @@ FINALIDADES = {
     "doacao": ("Doação", "CAMP DOACAO"),
     "patrocinio": ("Patrocínio", "CAMP PATROCINIO"),
     "servico": ("Serviço", "CAMP SERVICO"),
+    "curso": ("Curso ou inscrição paga", "CAMP CURSO"),   # CAMP-VOUCHER (contrato 1.41): curso pago é cobrado por cobrança avulsa
     "outro": ("Outro", "CAMP"),
 }
 SITUACOES = {"aberta": "Aberta", "em_analise": "Pagamento em análise", "paga": "Paga", "vencida": "Vencida", "cancelada": "Cancelada",
@@ -149,6 +150,7 @@ def situacao_efetiva(r) -> str:
 # ---------------------------------------------------------------- site → painel
 _CAMPOS_SITE = ("site_id", "situacao", "link", "preferencia_id", "external_reference", "mp_titulo", "statement_descriptor", "modo",
                 "mp_pagamento_id", "pago_em", "valor_pago", "valor_liquido", "tarifa", "meio", "pagamentos", "historico_site", "cancelada_em", "alterado_em")
+_CAMPOS_VOUCHER = ("voucher", "link_codigo", "valor")   # contrato 1.41 (OPCIONAL): só quando o site manda (site antigo não apaga)
 
 
 def _do_site(x: dict) -> dict:
@@ -168,6 +170,10 @@ def _do_site(x: dict) -> dict:
         "tarifa": _num((pg or {}).get("tarifa")) if pg else None, "meio": meio[:30] or None,
         "pagamentos": json.dumps(pgs, ensure_ascii=False) if pgs else None, "historico_site": json.dumps(hist[-60:], ensure_ascii=False) if hist else None,
         "cancelada_em": _utc(x.get("cancelada_em")) or None, "alterado_em": _utc(x.get("alterado_em")) or None,
+        **({"voucher": json.dumps({k: x["voucher"].get(k) for k in ("final", "campanha", "pct", "valor_desconto", "valor_sem", "por")}, ensure_ascii=False)
+                       if isinstance(x.get("voucher"), dict) else None} if "voucher" in x else {}),
+        **({"link_codigo": _txt(x.get("link_codigo"), 400) or None} if "link_codigo" in x else {}),
+        **({"valor": _num(x.get("valor"))} if "voucher" in x and _num(x.get("valor")) else {}),   # com código, o valor cobrado é o com desconto
     }
 
 
@@ -176,6 +182,12 @@ def _aplicar_site(con, cid: int, x: dict, ator: str = "site") -> None:
     velho = con.execute("SELECT * FROM cobranca_avulsa WHERE id=?", (cid,)).fetchone()
     v = _do_site(x)
     con.execute(f"UPDATE cobranca_avulsa SET {', '.join(c + '=?' for c in _CAMPOS_SITE)}, erro=NULL WHERE id=?", (*[v[c] for c in _CAMPOS_SITE], cid))
+    extra = [c for c in _CAMPOS_VOUCHER if c in v]
+    if extra:
+        try:
+            con.execute(f"UPDATE cobranca_avulsa SET {', '.join(c + '=?' for c in extra)} WHERE id=?", (*[v[c] for c in extra], cid))
+        except Exception:  # noqa: BLE001  (banco sem a migração 271)
+            pass
     if velho and velho["situacao"] != v["situacao"] and not (velho["situacao"] == "sem_link" and v["situacao"] == "aberta"):   # link novo já tem o evento "link"
         _evento(con, cid, "situacao", ator, {"de": velho["situacao"], "para": v["situacao"]})
     if velho and v["mp_pagamento_id"] and velho["mp_pagamento_id"] != v["mp_pagamento_id"]:
@@ -300,6 +312,7 @@ def _linha(r) -> dict:
             "pago_em": r["pago_em"] or "", "valor_pago": r["valor_pago"], "valor_liquido": r["valor_liquido"], "tarifa": r["tarifa"],
             "meio": MEIOS.get(r["meio"] or "", r["meio"] or ""), "email_enviado_em": r["email_enviado_em"] or "",
             "contrato_link": _col(r, "contrato_link") or "", "contrato_email_link": _col(r, "contrato_email_link") or "",
+            "voucher": json.loads(_col(r, "voucher")) if _col(r, "voucher") else None, "link_codigo": _col(r, "link_codigo") or "",
             "criado_em": r["criado_em"] or "", "criado_por": r["criado_por_nome"] or "", "cancelada_em": r["cancelada_em"] or ""}
 
 
@@ -309,6 +322,8 @@ def mensagem(x: dict) -> str:
     t = f"Olá{', ' + nome if nome else ''}! Segue o link para o pagamento de {_brl(x['valor'])} à CAMP ({x['finalidade_nome']}): {x['descricao'].splitlines()[0] if x['descricao'] else ''}."
     if x["link"]:
         t += f"\nPague com Pix ou cartão pelo Mercado Pago: {x['link']}"
+    if x.get("link_codigo"):
+        t += f"\nTem um código de desconto? Use esta página antes de pagar: {x['link_codigo']}"
     if x["vence"]:
         t += f"\nVence em {'/'.join(reversed(x['vence'].split('-')))}."
     if x["extrato"]["external_reference"]:
@@ -371,6 +386,16 @@ def _pedir_link(con, r, ator: str) -> str | None:
     """Cria (ou reabre, se o site já tem a ref_painel) a cobrança no site. Devolve None se deu certo, senão a mensagem de erro."""
     corpo = {"ref_painel": r["ref_painel"], "nome": r["nome"], "email": r["email"], "telefone": r["telefone"] or "", "valor": r["valor"],
              "finalidade": r["finalidade"], "descricao": r["descricao"], "vence": r["vence"] or "", "vinculo": r["vinculo_codigo"] or ""}
+    vid = _col(r, "voucher_codigo_id")
+    if vid and not _col(r, "site_id"):   # contrato 1.41: código aplicado pela equipe (vai só na criação; o site guarda o hash)
+        from . import vouchers
+        k = con.execute("SELECT codigo FROM voucher_codigo WHERE id=?", (vid,)).fetchone()
+        if k:
+            err = vouchers.garantir_no_site(con, vid, _wp())
+            if err:
+                con.execute("UPDATE cobranca_avulsa SET erro=? WHERE id=?", (err, r["id"]))
+                return "O site recusou os dados: " + err   # sem o código no site a cobrança não é criada (sairia sem o desconto)
+            corpo["codigo_desconto"] = k["codigo"]
     try:
         resp = _wp().h.post(ROTA, json=corpo)
     except Exception as e:  # noqa: BLE001
@@ -416,6 +441,7 @@ class NovaCobranca(BaseModel):
     vence: str | None = None
     vinculo: str | None = None
     contrato_link: str | None = None     # CAMP-DOA-CONTRATO: link do contrato para assinatura (opcional, http/https)
+    codigo_desconto: str | None = None   # CAMP-VOUCHER (contrato 1.41): código de desconto aplicado pela equipe (só atividade)
 
 
 def _validar(con, b: NovaCobranca) -> dict:
@@ -448,7 +474,13 @@ def _validar(con, b: NovaCobranca) -> dict:
     cl = (b.contrato_link or "").strip()
     if cl and (not RE_LINK.match(cl) or len(cl) > 500):
         raise HTTPException(400, "Link do contrato para assinatura: um endereço que comece com http:// ou https://")
-    return {"contrato_link": cl or None, "nome": nome, "email": email, "telefone": _txt(b.telefone, 40) or None, "valor": valor, "finalidade": b.finalidade, "descricao": desc,
+    vch = None
+    if (b.codigo_desconto or "").strip():
+        from . import vouchers
+        vch = vouchers.conferir_para_cobranca(con, b.codigo_desconto, b.finalidade)
+        if round(valor * (1 - int(vch["pct"]) / 100), 2) < 1:
+            raise HTTPException(400, "Com este desconto a cobrança ficaria abaixo de R$ 1,00")
+    return {"voucher_codigo": vch, "contrato_link": cl or None, "nome": nome, "email": email, "telefone": _txt(b.telefone, 40) or None, "valor": valor, "finalidade": b.finalidade, "descricao": desc,
             "vence": vence or None, "vinculo_tipo": tipo, "vinculo_codigo": vin or None}
 
 
@@ -548,8 +580,11 @@ def criar(b: NovaCobranca, u: dict = Depends(auth.exige("admin"))) -> dict:
         con.execute("UPDATE cobranca_avulsa SET ref_painel=? WHERE id=?", (f"painel-cob-{cid}", cid))
         if d["contrato_link"]:
             con.execute("UPDATE cobranca_avulsa SET contrato_link=? WHERE id=?", (d["contrato_link"], cid))
+        if d["voucher_codigo"]:
+            con.execute("UPDATE cobranca_avulsa SET voucher_codigo_id=? WHERE id=?", (d["voucher_codigo"]["id"], cid))
         _evento(con, cid, "criado", u["email"], {"valor": d["valor"], "finalidade": d["finalidade"], "vence": d["vence"], "vinculo": d["vinculo_codigo"],
-                                                 **({"contrato_link": True} if d["contrato_link"] else {})})
+                                                 **({"contrato_link": True} if d["contrato_link"] else {}),
+                                                 **({"codigo_desconto": d["voucher_codigo"]["codigo"][-4:]} if d["voucher_codigo"] else {})})
         con.commit()
         erro = _pedir_link(con, _um(con, cid), u["email"])
         if erro and erro.startswith("O site recusou os dados"):

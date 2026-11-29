@@ -4,8 +4,8 @@ Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima 
 um, válido somente uma vez. Um painel de vouchers de desconto onde colocamos a % de desconto e o porquê. Esse é 'resposta visita João
 Marino'. Pode ser 7%." Padrões decididos: 7%, validade 6 meses depois de emitido, não acumula com o desconto de Amigo (vale o maior).
 
-- Campanha = o porquê (motivo) + o % + onde vale (só o que o site sabe aplicar: ingressos de visitas; "todas" fica para quando outras
-  vendas aceitarem código) + validade (datas e/ou N dias depois de emitido) + limite por pessoa + prefixo do código + acumula.
+- Campanha = o porquê (motivo) + o % + onde vale (contrato 1.41: lista com ingressos de visitas, cursos e inscrições pagas, cobranças
+  avulsas de atividade — nunca Amigos, doações nem patrocínios) + validade (datas e/ou N dias depois de emitido) + limite por pessoa + prefixo do código + acumula.
 - Código: PREFIXO-XXXX-XXXX em base32 Crockford (8 caracteres = 40 bits, sem I/L/O/U), único, de uso único. O painel guarda o código (para
   mostrar e mandar por e-mail); ao site vai só o hash sha256('camp-voucher|' + código normalizado) — a mesma conta do site
   (Camp_AAP_Vouchers::hash). O site valida na compra mesmo com o painel desligado e devolve o uso (GET …/vouchers/uso).
@@ -38,9 +38,28 @@ router = APIRouter(prefix="/api/vouchers", tags=["vouchers"])
 log = logging.getLogger("camp.vouchers")
 SP = ZoneInfo("America/Sao_Paulo")
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-ONDE = {"ingressos": "ingressos das visitas guiadas", "todas": "todas as atividades vendidas no site"}
-ONDE_EMAIL = {"ingressos": "visitas guiadas da CAMP, com ingresso comprado no site",
-              "todas": "visitas, cursos e outras atividades pagas da CAMP"}
+ONDE = {"ingressos": "Ingressos de visitas", "cursos": "Cursos e inscrições pagas", "cobrancas": "Cobranças avulsas"}   # contrato 1.41: lista
+ONDE_EMAIL = {"ingressos": "visitas guiadas", "cursos": "cursos e inscrições pagas", "cobrancas": "outras atividades pagas"}
+ONDE_TODOS = "visitas, cursos e outras atividades pagas da CAMP"
+
+
+def lugares(vale) -> list[str]:
+    """'ingressos,cursos' | ['cursos'] | 'todas' (antigo) → lista na ordem de ONDE."""
+    if isinstance(vale, str):
+        vale = list(ONDE) if vale.strip() in ("", "todas") else re.split(r"[\s,]+", vale)
+    v = {str(x) for x in (vale or [])}
+    return [k for k in ONDE if k in v]
+
+
+def onde_vale_texto(vale) -> str:
+    """{{onde_vale}}: as três → "visitas, cursos e outras atividades pagas da CAMP"; senão as partes ("visitas guiadas da CAMP")."""
+    ls = lugares(vale)
+    if len(ls) == len(ONDE):
+        return ONDE_TODOS
+    p = [ONDE_EMAIL[k] for k in ls] or [ONDE_EMAIL["ingressos"]]
+    return (", ".join(p[:-1]) + " e " + p[-1] if len(p) > 1 else p[0]) + " da CAMP"
+
+
 ROTA = "/wp-json/camp/v1/painel/vouchers"
 SITE_ANTIGO = "O site ainda não aceita códigos de desconto: avise quem cuida do site (plugin da CAMP 1.56.0 ou mais novo)."
 
@@ -165,7 +184,7 @@ def textos_email(con, camp: dict, cod: dict) -> dict:
     v = cod.get("valido_ate")
     return {"nome": ((cod.get("nome") or "").strip().split(" ") or [""])[0], "codigo": cod["codigo"], "desconto": f"{int(camp['pct'])}%",
             "validade": datetime.fromisoformat(v).strftime("%d/%m/%Y") if v else "sem data de vencimento",
-            "onde_vale": ONDE_EMAIL.get(camp.get("vale") or "ingressos", ONDE_EMAIL["todas"]),
+            "onde_vale": onde_vale_texto(camp.get("vale")),
             "motivo": (camp.get("motivo_email") or "").strip(),
             "link_atividades": _cfg(con, "vouchers.link_atividades", "https://camp.arq.br/")}
 
@@ -267,6 +286,49 @@ def recompensar_resposta(con, convite: str, ingresso_id, wp=None) -> dict:
     return recompensar_pesquisa(con, convite, r["email"], r["nome"], wp=wp)
 
 
+# ---------------------------------------------------------------- cobrança avulsa (contrato 1.41): a equipe aplica um código ao criar
+LUGAR_COBRANCA = {"curso": "cursos", "servico": "cobrancas", "outro": "cobrancas"}   # doação, doação de acervo e patrocínio: nunca
+
+
+def conferir_para_cobranca(con, codigo: str, finalidade: str) -> dict:
+    """Confere no painel o código digitado pela equipe numa cobrança nova. Devolve a linha do código ou levanta HTTPException(400) com a
+    frase. Quem decide de verdade (reserva) é o site; aqui é para dizer cedo o que está errado."""
+    lugar = LUGAR_COBRANCA.get(finalidade)
+    if not lugar:
+        raise HTTPException(400, "Código de desconto não vale para doações e patrocínios")
+    try:
+        r = con.execute("SELECT c.*, k.vale, k.pct FROM voucher_codigo c JOIN voucher_campanha k ON k.id=c.campanha_id WHERE c.hash=?",
+                        (hash_codigo(codigo),)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 271)
+        r = None
+    if not r:
+        raise HTTPException(400, "Código de desconto não encontrado: confira as letras e números")
+    s = situacao_efetiva(dict(r))
+    if s != "emitido":
+        raise HTTPException(400, {"usado": "Este código de desconto já foi usado", "cancelado": "Este código de desconto foi cancelado",
+                                  "expirado": "Este código de desconto venceu", "reservado": "Este código de desconto está sendo usado numa compra agora"}.get(s, "Código indisponível"))
+    if lugar not in lugares(r["vale"]):
+        raise HTTPException(400, f"Este código de desconto não vale para {ONDE[lugar].lower()}")
+    return dict(r)
+
+
+def garantir_no_site(con, cod_id: int, wp=None) -> str | None:
+    """Manda ao site o hash deste código se ainda não foi. None = ok; senão a frase do erro."""
+    r = con.execute("SELECT * FROM voucher_codigo WHERE id=?", (cod_id,)).fetchone()
+    if not r or r["enviado_site"]:
+        return None
+    try:
+        resp = (wp or _wp()).h.post(ROTA, json={"codigos": _payload(con, [r])})
+    except Exception as e:  # noqa: BLE001
+        return f"o site não respondeu ({type(e).__name__})"
+    if resp.status_code == 404:
+        return SITE_ANTIGO
+    if resp.status_code >= 400:
+        return f"o site recusou o código ({resp.status_code})"
+    con.execute("UPDATE voucher_codigo SET enviado_site=1 WHERE id=?", (cod_id,))
+    return None
+
+
 def anonimizar_por_email(con, email: str) -> int:
     """LGPD: tira e-mail e nome dos códigos dessa pessoa (o código, a situação e o valor do desconto ficam). Sem commit."""
     em = (email or "").strip().lower()
@@ -286,7 +348,7 @@ def _payload(con, rows) -> list[dict]:
     for r in rows:
         c = camps.get(r["campanha_id"]) or camps.setdefault(r["campanha_id"], _campanha(con, r["campanha_id"]))
         out.append({"hash": r["hash"], "final": r["codigo"][-4:], "campanha": c["slug"], "nome": c["nome"], "pct": int(c["pct"]),
-                    "vale": c["vale"], "inicio": _ts_inicio(c.get("inicio")), "fim": _ts_fim(r["valido_ate"]),
+                    "vale": lugares(c["vale"]), "inicio": _ts_inicio(c.get("inicio")), "fim": _ts_fim(r["valido_ate"]),
                     "acumula": int(c.get("acumula") or 0), "cancelado": 1 if r["situacao"] == "cancelado" else 0})
     return out
 
@@ -372,7 +434,7 @@ class Campanha(BaseModel):
     motivo: str = Field(default="", max_length=500)
     motivo_email: str = Field(default="", max_length=200)
     pct: int = Field(ge=1, le=100)
-    vale: str = "ingressos"
+    vale: list[str] | str = Field(default_factory=lambda: list(ONDE))
     inicio: str | None = None
     fim: str | None = None
     dias_validade: int | None = Field(default=None, ge=1, le=3650)
@@ -390,8 +452,9 @@ class Emitir(BaseModel):
 
 
 def _validar_campanha(b: Campanha) -> dict:
-    if b.vale not in ONDE:
-        raise HTTPException(400, "Onde vale: ingressos ou todas")
+    vale = lugares(b.vale)
+    if not vale or (isinstance(b.vale, list) and len(vale) != len(set(map(str, b.vale)))):
+        raise HTTPException(400, "Onde vale: marque ao menos um (Ingressos de visitas, Cursos e inscrições pagas, Cobranças avulsas)")
     for d in (b.inicio, b.fim):
         if d:
             try:
@@ -401,7 +464,7 @@ def _validar_campanha(b: Campanha) -> dict:
     if b.inicio and b.fim and b.fim < b.inicio:
         raise HTTPException(400, "O fim vem antes do início")
     prefixo = re.sub(r"[^A-Z0-9]", "", b.prefixo.upper()) or "CAMP"
-    return {"nome": b.nome.strip(), "motivo": b.motivo.strip(), "motivo_email": b.motivo_email.strip(), "pct": b.pct, "vale": b.vale, "inicio": b.inicio or None, "fim": b.fim or None,
+    return {"nome": b.nome.strip(), "motivo": b.motivo.strip(), "motivo_email": b.motivo_email.strip(), "pct": b.pct, "vale": ",".join(vale), "inicio": b.inicio or None, "fim": b.fim or None,
             "dias_validade": b.dias_validade, "limite_pessoa": b.limite_pessoa, "prefixo": prefixo, "acumula": int(b.acumula), "ativa": int(b.ativa)}
 
 

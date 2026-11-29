@@ -273,6 +273,9 @@ def _de_cobrancas(con, docs: bool) -> tuple[list[dict], list[dict]]:
         if doa:
             desc = f"{desc} · doação {doa[0]['protocolo'] or ''}".strip()
             documento = (doa[1].get("documento") or "") if docs else documento
+        vch = _json(r["voucher"], {}) if "voucher" in r.keys() else {}   # CAMP-VOUCHER (contrato 1.41): o valor já vem com o desconto
+        if isinstance(vch, dict) and vch.get("pct"):
+            desc = f"{desc} · código de desconto de {vch['pct']}% (−{brl(vch.get('valor_desconto'))})"
         pgs = [p for p in _json(r["pagamentos"], []) if isinstance(p, dict) and str(p.get("status") or "").lower() in CONTA]
         if not pgs and r["mp_pagamento_id"]:
             pgs = [{"id": r["mp_pagamento_id"], "status": "refunded" if r["situacao"] == "estornada" else "approved", "valor": r["valor_pago"],
@@ -304,6 +307,8 @@ def _de_ingressos(con) -> tuple[list[dict], list[dict]]:
     out, sem = [], []
     for r in con.execute("SELECT * FROM ingresso WHERE pagamentos IS NOT NULL OR situacao='pago' ORDER BY site_id"):
         pgs = [p for p in _json(r["pagamentos"], []) if isinstance(p, dict)]
+        vch = _json(r["voucher"], {}) if "voucher" in r.keys() else {}   # CAMP-VOUCHER: o total já vem com o desconto
+        vtxt = f" · código de desconto de {vch['pct']}% (−{brl(vch.get('valor_desconto'))})" if isinstance(vch, dict) and vch.get("pct") else ""
         if not pgs and r["situacao"] == "pago" and (r["total"] or 0) > 0:
             sem.append({"origem": "ingresso", "registro": f"ingresso {r['ref'] or r['site_id']}", "motivo": "pago sem o pagamento do Mercado Pago"})
         for p in pgs:
@@ -311,7 +316,7 @@ def _de_ingressos(con) -> tuple[list[dict], list[dict]]:
             if st not in CONTA:
                 continue
             out.append(_pg(p.get("id"), dia_sp(p.get("data")), p.get("valor"), st, p.get("meio"), "ingresso",
-                           f"Ingresso · {r['visita'] or 'visita guiada'} · {_dbr(r['data'] or '')} {r['hora'] or ''} · {r['pessoas']} pessoa(s)",
+                           f"Ingresso · {r['visita'] or 'visita guiada'} · {_dbr(r['data'] or '')} {r['hora'] or ''} · {r['pessoas']} pessoa(s){vtxt}",
                            r["nome"] or "", r["ref"], tarifa=_num(p.get("tarifa")), liquido=_num(p.get("liquido")), registro={"tela": "ingressos", "id": r["site_id"]}))
     return out, sem
 
