@@ -100,6 +100,7 @@ MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guia
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
@@ -20868,6 +20869,101 @@ def filho(modo):
         ver("SMTP não configurado: a busca segue (sem erro), o alerta fica na fila para depois", r5.get("erro") is None and r5["novos"] == 1 and not enviados
             and "SMTP" in (r5.get("alerta") or {}).get("erro", "") and len(_j.loads(pq._estado(c, "alerta_fila"))) == 1, r5)
         for l in res: print(l)
+    elif modo == "pesquisa_avisos_acervo":
+        # CAMP-PESQUISA 29/11/2026 · Rafael: "faz o resumo e alerta pro acervo tambem". Resumo diário com a seção do acervo online e alerta
+        # de nota baixa do acervo (recomendação a16, "o material atendeu" a3); caixa por pesquisa; sem dado pessoal; envio FALSO.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j
+        from datetime import datetime as _dt_, timedelta as _td_, timezone as _tz_
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq, email_envio
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cfg = dict(c.execute("SELECT chave, valor FROM configuracao WHERE chave IN ('pesquisa.avisos_visita','pesquisa.avisos_acervo','pesquisa.avisos_para')").fetchall())
+        ver("migração 274: caixas Visita e Acervo online marcadas; sem destinatários continua desligado",
+            cfg.get("pesquisa.avisos_visita") == "1" and cfg.get("pesquisa.avisos_acervo") == "1" and cfg.get("pesquisa.avisos_para") == "", cfg)
+        def _proibido(*a, **k): raise RuntimeError("envio real chamado no teste")
+        email_envio.enviar = _proibido
+        enviados = []
+        pq._mandar = lambda smtp, para, titulo, corpo: enviados.append((para, titulo, corpo))
+        for k, v in (("smtp.host", "smtp.falso.invalid"), ("smtp.remetente", "painel@camp.arq.br"), ("painel.url", "https://painel.camp.arq.br")):
+            c.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,'x',0) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor", (k, v))
+        c.commit()
+        agora_utc = _dt_.now(_tz_.utc)
+        def acervo(i, a3, a16, a5="", a17="", a18="", a6="Não", a10=4, a13=4, a14=5):
+            q = (agora_utc - _td_(hours=1)).isoformat()
+            campos = [{"key": "question_4ALEoo", "rotulo": "3. O material atendeu ao que você precisava?", "tipo": "LINEAR_SCALE", "valor": a3},
+                      {"key": "question_21LVJb", "rotulo": "5. Conte em poucas palavras o que você vai produzir com o material.", "tipo": "TEXTAREA", "valor": a5},
+                      {"key": "question_x42gP9", "rotulo": "6. Quando o trabalho estiver pronto, podemos entrar em contato para conhecer o resultado ou divulgá-lo (com crédito)?", "tipo": "MULTIPLE_CHOICE", "valor": [a6]},
+                      {"key": "question_QvdjJk", "rotulo": "10. Foi fácil encontrar o que você procurava?", "tipo": "LINEAR_SCALE", "valor": a10},
+                      {"key": "question_WDPQMQ", "rotulo": "13. O site facilita fazer o que eu preciso.", "tipo": "LINEAR_SCALE", "valor": a13},
+                      {"key": "question_aK0kDy", "rotulo": "14. O site é fácil de usar.", "tipo": "LINEAR_SCALE", "valor": a14},
+                      {"key": "question_71ojVz", "rotulo": "16. De 0 a 10, qual a probabilidade de você recomendar o acervo da CAMP a um colega?", "tipo": "LINEAR_SCALE", "valor": a16},
+                      {"key": "question_bKLg8E", "rotulo": "17. Que arquitetos, projetos ou tipos de material você gostaria de encontrar no acervo?", "tipo": "TEXTAREA", "valor": a17},
+                      {"key": "question_AAxaqN", "rotulo": "18. O que poderíamos melhorar no site ou no acervo?", "tipo": "TEXTAREA", "valor": a18},
+                      {"key": "question_mail", "rotulo": "E-mail", "tipo": "INPUT_EMAIL", "valor": "baixou.secreto@exemplo.com"}]
+            return {"id": 8000 + i, "resposta_id": f"acv-{i}", "formulario": "o9GYK1", "tipo": "acervo", "download": str(6000 + i), "recebida_em": q, "respondida_em": q,
+                    "sessao": "", "convite": "", "campos": campos, "optin": False, "anonimizado": False, "alterado_em": q}
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados
+            def json(s): return s._d
+        class H:
+            itens = []
+            def get(s, path, params=None): return Resp(200, {"itens": H.itens, "agora": agora_utc.isoformat()})
+        class WPF:
+            h = H()
+        pq._wp = lambda: WPF()
+        def coletar(itens): H.itens = itens; return pq.coletar(c, WPF())
+        x = TestClient(app, raise_server_exceptions=False)
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r_ = x.put("/api/pesquisa/config", json={"avisos_para": "equipe@camp.arq.br"})
+        gc = x.get("/api/pesquisa/config").json()["config"]
+        ver("configuração: GET devolve as caixas Visita e Acervo online", r_.status_code == 200 and gc.get("avisos_visita") is True and gc.get("avisos_acervo") is True, gc)
+        # ---- alerta do acervo
+        r1 = coletar([acervo(1, 5, 10, a5="TFG sobre a casa"), acervo(2, 2, 8, a18="A busca não acha pelo endereço. Me escrevam: ana.paula@gmail.com"),
+                      acervo(3, 4, 5, a17="Mais obras do Rino Levi. Meu zap (11) 97777-6666"), acervo(4, 3, 7)])
+        al = [e for e in enviados if "nota baixa" in e[1]]
+        corpo = al[0][2] if al else ""
+        ids = {r[0]: r[1] for r in c.execute("SELECT resposta_id, id FROM pesquisa_resposta")}
+        ver("alerta do acervo: 2 notas baixas (atendeu 2, recomendação 5) num e-mail 'Pesquisa do acervo online'",
+            len(al) == 1 and al[0][1] == "Pesquisa do acervo online: 2 respostas com nota baixa" and f"Resposta {ids['acv-2']}" in corpo and f"Resposta {ids['acv-3']}" in corpo, [e[1] for e in enviados] or r1)
+        ver("alerta do acervo: fora quem deu nota boa (5/10 e 3/7)", f"Resposta {ids['acv-1']} " not in corpo and f"Resposta {ids['acv-4']} " not in corpo, corpo[:300])
+        ver("alerta do acervo: motivos, notas, comentário sem e-mail, link para a aba Acervo online",
+            "atendeu 2 de 5 (com sugestão do que melhorar)" in corpo and "recomendação 5 de 10" in corpo and "A busca não acha pelo endereço." in corpo
+            and "[e-mail]" in corpo and "ana.paula" not in corpo and "baixou.secreto" not in corpo and "t=acervo&a=abertas" in corpo, corpo[:500])
+        # ---- resumo com a seção do acervo
+        enviados.clear()
+        hoje = _dt_.now(pq.FUSO).replace(tzinfo=None)
+        rr = pq.resumo_email(c, agora=hoje.replace(hour=8, minute=5))
+        corpo = enviados[0][2] if enviados else ""
+        ver("resumo: conta as 4 do acervo e traz a seção 'Pesquisa do acervo online'", rr.get("enviado") and rr.get("n_acervo") == 4 and "4 respostas novas" in (enviados[0][1] if enviados else "")
+            and "Pesquisa do acervo online (quem baixou material do site)" in corpo, (rr.get("n"), rr.get("erro"), corpo[:200]))
+        ver("resumo: atendeu, facilidade, UMUX-Lite, NPS, contato, notas baixas e link do acervo",
+            "O material atendeu (1 a 5): 3,5" in corpo and "Facilidade de encontrar (1 a 5): 4,0" in corpo and "Usabilidade (UMUX-Lite, 0 a 100): 87,5" in corpo
+            and "NPS das respostas novas: 0 (n = 4)" in corpo and "Aceitam contato quando o trabalho estiver pronto: 0" in corpo and "Notas baixas (recomendação até 6 ou atendeu até 2): 2" in corpo
+            and "#pesquisa/resultados?p=trimestre&t=acervo&a=resultados" in corpo, corpo[:900])
+        ver("resumo: abertas do acervo (q5, q17, q18) sem e-mail nem telefone; em q17 o nome do arquiteto pedido fica", "TFG sobre a casa" in corpo and "Mais obras do Rino Levi" in corpo and "97777" not in corpo and "ana.paula" not in corpo and "baixou.secreto" not in corpo, corpo[-600:])
+        # ---- caixa Acervo online desmarcada: nada do acervo
+        x.put("/api/pesquisa/config", json={"avisos_acervo": False})
+        enviados.clear(); pq._estado_set(c, "alerta_ultimo", ""); c.commit()
+        coletar([acervo(5, 1, 0, a18="Péssimo")])
+        amanha = hoje + _td_(days=1)
+        r2 = pq.resumo_email(c, agora=amanha.replace(hour=9))
+        ver("caixa Acervo online desmarcada: sem alerta e sem resumo do acervo", not enviados and r2.get("motivo") == "sem respostas novas", (r2, [e[1] for e in enviados]))
+        # ---- só o acervo (Visita desmarcada): resumo sem a parte da visita
+        x.put("/api/pesquisa/config", json={"avisos_acervo": True, "avisos_visita": False})
+        coletar([acervo(6, 5, 9, a17="Desenhos do Artigas")])
+        enviados.clear()
+        d2 = hoje + _td_(days=2)
+        r3 = pq.resumo_email(c, agora=d2.replace(hour=9))
+        corpo = enviados[0][2] if enviados else ""
+        ver("só o acervo: o resumo traz a seção do acervo e não a da visita", r3.get("enviado") and "Desenhos do Artigas" in corpo and "Satisfação média" not in corpo and "Residência João Marino" not in corpo, corpo[:400])
+        logs = " ".join(str(tuple(r)) for r in c.execute("SELECT * FROM pesquisa_aviso_envio"))
+        ver("registro dos avisos: sem e-mail nem texto de quem respondeu", logs and "ana.paula" not in logs and "baixou" not in logs and "Artigas" not in logs, logs[:200])
+        for l in res: print(l)
     elif modo == "ingressos_painel":
         # CAMP-INGRESSOS 19/11/2026 · Ingressos da visita guiada à Residência João Marino: busca no site (GET /painel/ingressos, contrato
         # 1.18; cliente FALSO), incremental, turmas e vagas, contas do mês por turma, filtros, CSV para o Excel, reenviar, papéis e LGPD.
@@ -27488,6 +27584,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Avisos da pesquisa: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 20, "Avisos da pesquisa: todas as verificações rodaram")
+print("Pesquisa do acervo: resumo diário e alerta de nota baixa por e-mail (envio falso, sem dado pessoal)")
+rc, out = rodar("pesquisa_avisos_acervo", f"{tmp}/pesquisa_avisos_acervo.db")
+if rc != 0: ok(False, f"teste pesquisa_avisos_acervo não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Avisos do acervo: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 11, "Avisos do acervo: todas as verificações rodaram")
 rc, out = rodar("ingressos_painel", f"{tmp}/ingressos_painel.db")
 if rc != 0: ok(False, f"teste ingressos_painel não rodou -> {out[-1500:]}")
 else:
