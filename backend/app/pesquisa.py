@@ -1162,7 +1162,8 @@ CFG_CHAVES = {"envio_ativo": ("pesquisa.envio_ativo", "bool"), "atraso_min": ("p
               "retroativo_dias": ("pesquisa.retroativo_dias", "int"),
               "avisos_para": ("pesquisa.avisos_para", "emails"), "resumo_hora": ("pesquisa.resumo_hora", "int"), "alertas": ("pesquisa.alertas", "bool"),
               "alerta_nps_max": ("pesquisa.alerta_nps_max", "int"), "alerta_satisf_max": ("pesquisa.alerta_satisf_max", "int"),
-              "resumo_sem_respostas": ("pesquisa.resumo_sem_respostas", "bool")}
+              "resumo_sem_respostas": ("pesquisa.resumo_sem_respostas", "bool"),
+              "avisos_visita": ("pesquisa.avisos_visita", "bool"), "avisos_acervo": ("pesquisa.avisos_acervo", "bool")}
 
 
 def _cfg_tudo(con) -> dict:
@@ -1212,6 +1213,8 @@ class Config(BaseModel):
     alerta_nps_max: int | None = None
     alerta_satisf_max: int | None = None
     resumo_sem_respostas: bool | None = None
+    avisos_visita: bool | None = None
+    avisos_acervo: bool | None = None
     segredo: str | None = None          # vai direto ao site; o painel não guarda nem registra
 
 
@@ -1486,7 +1489,8 @@ def avisos_estado(con) -> dict:
     para = [e for e in RE_DESTINO.split(_cfg(con, "pesquisa.avisos_para", "")) if e and email_envio.ENDERECO.match(e)]
     return {"para": para, "hora": max(0, min(23, _cfg_int(con, "pesquisa.resumo_hora", 8))), "alertas": _cfg(con, "pesquisa.alertas", "1") == "1",
             "nps_max": _cfg_int(con, "pesquisa.alerta_nps_max", 6), "satisf_max": _cfg_int(con, "pesquisa.alerta_satisf_max", 2),
-            "sem_respostas": _cfg(con, "pesquisa.resumo_sem_respostas", "0") == "1"}
+            "sem_respostas": _cfg(con, "pesquisa.resumo_sem_respostas", "0") == "1",
+            "visita": _cfg(con, "pesquisa.avisos_visita", "1") != "0", "acervo": _cfg(con, "pesquisa.avisos_acervo", "1") != "0"}
 
 
 def _dificuldade(v: dict) -> bool:
@@ -1505,6 +1509,40 @@ def nota_baixa(v: dict, est: dict) -> list[str]:
     if _dificuldade(v) and str(v.get("q5_detalhe") or "").strip():
         m.append("relatou dificuldade de acesso")
     return m
+
+
+def nota_baixa_acervo(v: dict, est: dict) -> list[str]:
+    """Pesquisa do acervo: recomendação (a16) até o limiar ou "o material atendeu" (a3) até o limiar de satisfação. Com a3 baixo e
+    "o que melhorar" (a18) escrito, o motivo diz que há sugestão."""
+    m = []
+    if isinstance(v.get("a16"), int) and v["a16"] <= est["nps_max"]:
+        m.append(f"recomendação {v['a16']} de 10")
+    if isinstance(v.get("a3"), int) and v["a3"] <= est["satisf_max"]:
+        m.append(f"atendeu {v['a3']} de 5" + (" (com sugestão do que melhorar)" if str(v.get("a18") or "").strip() else ""))
+    return m
+
+
+def _baixa(r: dict, est: dict) -> list[str]:
+    return nota_baixa_acervo(r["v"], est) if r.get("tipo") == "acervo" else nota_baixa(r["v"], est)
+
+
+def _por_ids_acervo(con, ids: list) -> list[dict]:
+    if not ids:
+        return []
+    from . import pesquisa_acervo as pa
+    mapa = _mapa_editado(con)
+    out = []
+    q = f"SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND tipo='acervo' AND id IN ({','.join('?' * len(ids))}) ORDER BY respondida_em, id"
+    for r in con.execute(q, [int(i) for i in ids]):
+        v, _ = pa.normalizar(json.loads(r["campos"] or "[]"), mapa)
+        local = (_dt(r["respondida_em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO)
+        out.append({"id": r["id"], "dia": local.date(), "quando": local.strftime("%d/%m/%Y %H:%M"), "v": v, "tipo": "acervo"})
+    return out
+
+
+def _por_ids_avisos(con, ids: list, est: dict) -> list[dict]:
+    """Respostas para os avisos, conforme as caixas Visita / Acervo online (visita primeiro)."""
+    return (_por_ids(con, ids) if est.get("visita", True) else []) + (_por_ids_acervo(con, ids) if est.get("acervo", True) else [])
 
 
 def _por_ids(con, ids: list) -> list[dict]:
@@ -1540,9 +1578,63 @@ def _link(con, dia: date | None = None, aba: str = "resultados") -> str:
     return f"{base}/#pesquisa/{aba}"
 
 
-def texto_resumo(con, rs: list, est: dict, agora: datetime) -> tuple[str, str]:
+def _link_acervo(con, dia: date | None = None, aba: str = "resultados") -> str:
+    base = _cfg(con, "painel.url", "https://painel.camp.arq.br").rstrip("/")
+    q = f"p=personalizado&de={dia.isoformat()}&ate={dia.isoformat()}&" if dia else "p=trimestre&"
+    return f"{base}/#pesquisa/resultados?{q}t=acervo&a={aba}"
+
+
+ABERTAS_ACERVO = {"a5": "O que vai produzir", "a17": "O que gostaria de encontrar no acervo", "a18": "O que melhorar"}
+
+
+def _abertas_acervo_txt(v: dict) -> list[str]:
+    out = []
+    for ch, rot in ABERTAS_ACERVO.items():
+        t = " ".join(str(v.get(ch) or "").split())
+        if t:
+            # a17 pede nomes de arquitetos e obras: tira só e-mail, telefone e @perfil (nome próprio ali é o pedido, não quem respondeu)
+            limpo = _RE_ARROBA.sub("[perfil]", _RE_FONE.sub("[telefone]", _RE_EMAIL.sub("[e-mail]", t))) if ch == "a17" else limpar_pii(t)
+            out.append(f"  {rot}: “{limpo[:500]}”")
+    return out
+
+
+def _texto_resumo_acervo(con, ra: list, est: dict) -> list[str]:
+    """Seção da pesquisa do acervo online no resumo diário (só entra quando há resposta nova do acervo)."""
+    n = len(ra)
+    pouco = " (poucas respostas: só referência)" if n < N_MIN else ""
+    a3 = [r["v"]["a3"] for r in ra if isinstance(r["v"].get("a3"), int)]
+    a10 = [r["v"]["a10"] for r in ra if isinstance(r["v"].get("a10"), int)]
+    a16 = [r["v"]["a16"] for r in ra if isinstance(r["v"].get("a16"), int)]
+    um = [((r["v"]["a13"] - 1) + (r["v"]["a14"] - 1)) / 8 * 100 for r in ra if isinstance(r["v"].get("a13"), int) and isinstance(r["v"].get("a14"), int)]
+    nps = (100.0 * sum(1 for x in a16 if x >= 9) / len(a16) - 100.0 * sum(1 for x in a16 if x <= 6) / len(a16)) if a16 else None
+    contato = sum(1 for r in ra if any(_norm(x) == "sim" for x in (r["v"].get("a6") if isinstance(r["v"].get("a6"), list) else [r["v"].get("a6")])))
+    baixas = [r for r in ra if nota_baixa_acervo(r["v"], est)]
+    linhas = ["", "Pesquisa do acervo online (quem baixou material do site)",
+              f"Respostas novas desde o último resumo: {n}",
+              f"O material atendeu (1 a 5): {_num(sum(a3) / len(a3)) if a3 else '—'}{f' · {_num(100.0 * sum(1 for x in a3 if x >= 4) / len(a3))}% deram 4 ou 5 (n = {len(a3)})' if a3 else ''}{pouco}",
+              f"Facilidade de encontrar (1 a 5): {_num(sum(a10) / len(a10)) if a10 else '—'}{f' (n = {len(a10)})' if a10 else ''}",
+              f"Usabilidade (UMUX-Lite, 0 a 100): {_num(sum(um) / len(um)) if um else '—'}{f' (n = {len(um)})' if um else ''}",
+              f"NPS das respostas novas: {_num(nps, 0)}{f' (n = {len(a16)})' if a16 else ''}{pouco}",
+              f"Aceitam contato quando o trabalho estiver pronto: {contato} (lista em Pesquisa de público → Acervo online → Pode contatar)",
+              f"Notas baixas (recomendação até {est['nps_max']} ou atendeu até {est['satisf_max']}): {len(baixas)}"]
+    abertas_ = [(r, t) for r in ra for t in [_abertas_acervo_txt(r["v"])] if t]
+    if abertas_:
+        linhas += ["", "Respostas abertas do acervo (sem dados pessoais):"]
+        for r, t in abertas_[:30]:
+            cat = _cat_nps(r["v"].get("a16"))
+            linhas.append(f"- Resposta {r['id']} · {r['quando']}{f' · {cat}' if cat else ''}")
+            linhas += t
+        if len(abertas_) > 30:
+            linhas.append(f"(mais {len(abertas_) - 30} na tela)")
+    linhas.append(f"Ver o acervo online na tela: {_link_acervo(con)}")
+    return linhas
+
+
+def texto_resumo(con, rs: list, est: dict, agora: datetime, ra: list | None = None) -> tuple[str, str]:
     """Assunto e corpo do resumo diário. Médias e NPS do dia saem mesmo com poucas respostas (só referência); os 30 dias seguem n ≥ 5."""
+    ra = list(ra or [])
     n = len(rs)
+    tot = n + len(ra)
     q1 = [r["v"]["q1"] for r in rs if isinstance(r["v"].get("q1"), int)]
     q3 = [r["v"]["q3"] for r in rs if isinstance(r["v"].get("q3"), int)]
     sat = sum(q1) / len(q1) if q1 else None
@@ -1553,8 +1645,13 @@ def texto_resumo(con, rs: list, est: dict, agora: datetime) -> tuple[str, str]:
     conv, resp = _taxa(con, d30.isoformat(), hoje.isoformat())
     baixas = [r for r in rs if nota_baixa(r["v"], est)]
     pouco = " (poucas respostas: só referência)" if 0 < n < N_MIN else ""
-    titulo = f"Pesquisa de público: {n} resposta{'s' if n != 1 else ''} nova{'s' if n != 1 else ''} · {hoje.strftime('%d/%m/%Y')}" if n else \
+    titulo = f"Pesquisa de público: {tot} resposta{'s' if tot != 1 else ''} nova{'s' if tot != 1 else ''} · {hoje.strftime('%d/%m/%Y')}" if tot else \
         f"Pesquisa de público: sem respostas novas · {hoje.strftime('%d/%m/%Y')}"
+    if not est.get("visita", True):   # só o acervo
+        linhas = [f"Resumo da pesquisa de público — {hoje.strftime('%d/%m/%Y')}"]
+        linhas += _texto_resumo_acervo(con, ra, est) if ra else ["", "Sem respostas novas desde o último resumo."]
+        linhas += ["", "Este aviso não traz e-mail, nome nem telefone de quem respondeu. Para parar: Pesquisa de público → Configuração → Quem recebe os avisos."]
+        return titulo, "\n".join(linhas)
     linhas = [f"Resumo da pesquisa de público (visita à Residência João Marino) — {hoje.strftime('%d/%m/%Y')}", ""]
     if not n:
         linhas += ["Sem respostas novas desde o último resumo.", ""]
@@ -1576,8 +1673,10 @@ def texto_resumo(con, rs: list, est: dict, agora: datetime) -> tuple[str, str]:
                 linhas += t
             if len(abertas_) > 30:
                 linhas.append(f"(mais {len(abertas_) - 30} na tela)")
-    linhas += ["", f"Ver na tela Pesquisa de público: {_link(con)}", "",
-               "Este aviso não traz e-mail, nome nem telefone de quem respondeu. Para parar: Pesquisa de público → Configuração → Quem recebe os avisos."]
+    linhas += ["", f"Ver na tela Pesquisa de público: {_link(con)}"]
+    if ra:
+        linhas += _texto_resumo_acervo(con, ra, est)
+    linhas += ["", "Este aviso não traz e-mail, nome nem telefone de quem respondeu. Para parar: Pesquisa de público → Configuração → Quem recebe os avisos."]
     return titulo, "\n".join(linhas)
 
 
@@ -1620,38 +1719,54 @@ def resumo_email(con, agora: datetime | None = None, enviar=None, forcar: bool =
     else:   # primeiro resumo: só as últimas 24 h (não despeja o histórico)
         desde = _fmt(_agora() - timedelta(days=1))
         ids = [r[0] for r in con.execute("SELECT id FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND respondida_em >= ?", (desde,))]
-    rs = _por_ids(con, ids)
+    rs = _por_ids(con, ids) if est["visita"] else []
+    ra = _por_ids_acervo(con, ids) if est["acervo"] else []
     topo = con.execute("SELECT COALESCE(MAX(id), 0) FROM pesquisa_resposta").fetchone()[0]
-    if not rs and not est["sem_respostas"] and not forcar:
+    if not rs and not ra and not est["sem_respostas"] and not forcar:
         # nada a mandar: o dia conta como feito (não reconfere a cada 5 min) e a marca avança
         _registrar_envio(con, "resumo", dia, {"para": []}, 0, [], [])
         _estado_set(con, "resumo_ate_id", str(topo))
         con.commit()
         return {"enviado": False, "motivo": "sem respostas novas"}
-    titulo, corpo = texto_resumo(con, rs, est, agora)
+    titulo, corpo = texto_resumo(con, rs, est, agora, ra)
     if forcar:
         titulo = "[teste] " + titulo
     erros = _enviar_todos(con, est, titulo, corpo, enviar)
-    _registrar_envio(con, "teste" if forcar else "resumo", None if forcar else dia, est, len(rs), [r["id"] for r in rs], erros)
+    _registrar_envio(con, "teste" if forcar else "resumo", None if forcar else dia, est, len(rs) + len(ra), [r["id"] for r in rs + ra], erros)
     if not forcar and not erros:
         _estado_set(con, "resumo_ate_id", str(topo))
     con.commit()
     registrar(logging.INFO if not erros else logging.WARNING, "pesquisa_resumo",
-              "Resumo da pesquisa enviado" if not erros else "Resumo da pesquisa não saiu", respostas=len(rs), destinatarios=len(est["para"]), erro=("; ".join(erros))[:160] or None)
-    return {"enviado": not erros, "n": len(rs), "enviados": len(est["para"]) if not erros else 0, "erro": "; ".join(erros) or None, "titulo": titulo, "corpo": corpo}
+              "Resumo da pesquisa enviado" if not erros else "Resumo da pesquisa não saiu", respostas=len(rs) + len(ra), destinatarios=len(est["para"]), erro=("; ".join(erros))[:160] or None)
+    return {"enviado": not erros, "n": len(rs) + len(ra), "n_visita": len(rs), "n_acervo": len(ra), "enviados": len(est["para"]) if not erros else 0, "erro": "; ".join(erros) or None, "titulo": titulo, "corpo": corpo}
 
 
 def texto_alerta(con, rs: list, est: dict) -> tuple[str, str]:
+    rv = [r for r in rs if r.get("tipo") != "acervo"]
+    ra = [r for r in rs if r.get("tipo") == "acervo"]
     n = len(rs)
-    titulo = f"Pesquisa de público: {n} resposta{'s' if n != 1 else ''} com nota baixa" if n > 1 else "Pesquisa de público: resposta com nota baixa"
-    linhas = [f"{'Chegaram respostas' if n > 1 else 'Chegou uma resposta'} da pesquisa de público com nota baixa "
-              f"(recomendação até {est['nps_max']}, satisfação até {est['satisf_max']} ou dificuldade de acesso com detalhe).", ""]
-    for r in rs:
+    nome = "Pesquisa do acervo online" if ra and not rv else "Pesquisa de público"
+    titulo = f"{nome}: {n} respostas com nota baixa" if n > 1 else f"{nome}: resposta com nota baixa"
+    linhas = []
+    if rv:
+        linhas += [f"{'Chegaram respostas' if len(rv) > 1 else 'Chegou uma resposta'} da pesquisa de público com nota baixa "
+                   f"(recomendação até {est['nps_max']}, satisfação até {est['satisf_max']} ou dificuldade de acesso com detalhe).", ""]
+    for r in rv:
         v = r["v"]
         linhas.append(f"- Resposta {r['id']} · {r['quando']} · {', '.join(nota_baixa(v, est))}")
         linhas.append(f"  Satisfação geral: {v['q1'] if isinstance(v.get('q1'), int) else '—'} de 5 · Recomendação: {v['q3'] if isinstance(v.get('q3'), int) else '—'} de 10")
         linhas += _abertas_txt(v)
         linhas.append(f"  Ver no painel: {_link(con, r['dia'], 'abertas')}")
+        linhas.append("")
+    if ra:
+        linhas += [f"{'Chegaram respostas' if len(ra) > 1 else 'Chegou uma resposta'} da Pesquisa do acervo online com nota baixa "
+                   f"(recomendação até {est['nps_max']} ou o material atendeu até {est['satisf_max']}).", ""]
+    for r in ra:
+        v = r["v"]
+        linhas.append(f"- Resposta {r['id']} · {r['quando']} · {', '.join(nota_baixa_acervo(v, est))}")
+        linhas.append(f"  O material atendeu: {v['a3'] if isinstance(v.get('a3'), int) else '—'} de 5 · Recomendação: {v['a16'] if isinstance(v.get('a16'), int) else '—'} de 10")
+        linhas += _abertas_acervo_txt(v)
+        linhas.append(f"  Ver no painel: {_link_acervo(con, r['dia'], 'abertas')}")
         linhas.append("")
     linhas += ["Este aviso não traz e-mail, nome nem telefone de quem respondeu. Os comentários passam por uma limpeza automática de dados pessoais.",
                f"No máximo um alerta a cada {ALERTA_INTERVALO_MIN} minutos; o que chegar nesse meio-tempo vai junto no próximo."]
@@ -1670,8 +1785,8 @@ def alertar(con, novas: list | None = None, agora: datetime | None = None, envia
             fila = [int(i) for i in json.loads(_estado(con, "alerta_fila") or "[]")]
         except (ValueError, TypeError):
             fila = []
-        for r in _por_ids(con, list(novas or [])):
-            if nota_baixa(r["v"], est) and r["id"] not in fila:
+        for r in _por_ids_avisos(con, list(novas or []), est):
+            if _baixa(r, est) and r["id"] not in fila:
                 fila.append(r["id"])
         fila = fila[-100:]
         _estado_set(con, "alerta_fila", json.dumps(fila))
@@ -1681,7 +1796,7 @@ def alertar(con, novas: list | None = None, agora: datetime | None = None, envia
         ult = _dt(_estado(con, "alerta_ultimo"))
         if ult and agora - ult < timedelta(minutes=ALERTA_INTERVALO_MIN):
             return {"enviado": False, "motivo": "aguardando intervalo", "na_fila": len(fila)}
-        rs = _por_ids(con, fila)
+        rs = _por_ids_avisos(con, fila, est)
         _estado_set(con, "alerta_ultimo", _fmt(agora))
         if not rs:
             _estado_set(con, "alerta_fila", "[]")
