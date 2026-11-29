@@ -100,6 +100,7 @@ MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guia
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7 dias no convite TR35 (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
@@ -20733,6 +20734,40 @@ def filho(modo):
         ig._gravar(c, {"id": 990, "data": "2026-11-20", "hora": "10:00", "situacao": "pago", "pessoas": 1, "entraram": 1, "entrada_em": "2026-11-20T13:05:00Z", "ultima_entrada_em": "2026-11-20T13:06:00Z"})
         ver("ingressos: entrada_em e ultima_entrada_em vindos do site ficam guardados", tuple(c.execute("SELECT entrada_em, ultima_entrada_em FROM ingresso WHERE site_id=990").fetchone()) == ("2026-11-20 13:05:00", "2026-11-20 13:06:00"))
         for l in res: print(l)
+    elif modo == "pesquisa_prazo":
+        # CAMP-MELHORIAS-25 29/11/2026 · Rafael decidiu 7 dias para responder no convite da visita (TR35/TR36: {{prazo_resposta}} = "até dd/mm").
+        # A migração 275 só troca o padrão antigo (0/vazio); um valor escolhido na tela fica. Site FALSO (nada sai).
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        from datetime import datetime as _dt_, timedelta as _td_
+        from app import pesquisa as pq
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        val = lambda: (c.execute("SELECT valor FROM configuracao WHERE chave='pesquisa.prazo_resposta_dias'").fetchone() or [None])[0]
+        ver("banco novo: prazo de resposta = 7 dias", val() == "7", val())
+        def reaplicar():
+            c.execute("DELETE FROM migracao WHERE nome='275_pesquisa_prazo_7_dias.sql'"); c.commit(); _aplicar_migracoes_real()
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa.prazo_resposta_dias'"); c.commit(); reaplicar()
+        ver("banco antigo com 0 (não dizia prazo): vira 7", val() == "7", val())
+        c.execute("UPDATE configuracao SET valor='12' WHERE chave='pesquisa.prazo_resposta_dias'"); c.commit(); reaplicar()
+        ver("valor escolhido na tela (12) fica como está", val() == "12", val())
+        c.execute("DELETE FROM configuracao WHERE chave='pesquisa.prazo_resposta_dias'"); c.commit(); reaplicar()
+        ver("banco sem a chave: entra 7", val() == "7", val())
+        posts = []
+        class Resp:
+            status_code = 200
+            def json(self): return {"ok": True, "enviado": True}
+        class H:
+            def post(self, rota, json=None): posts.append((rota, json)); return Resp()
+        class WPF: h = H()
+        for lem in (False, True):
+            pq._post_convite(c, WPF(), 901, 1, "https://tally.so/r/jePYea?sessao=x&convite=y", lem, {"ativa": True, "pct": 7, "validade_meses": 6})
+        espera = "até " + (_dt_.now(pq.FUSO) + _td_(days=7)).strftime("%d/%m")
+        ver("convite (TR35) e lembrete (TR36) mandam {{prazo_resposta}} = 'até dd/mm' daqui a 7 dias, com o desconto",
+            [p[1].get("prazo_resposta") for p in posts] == [espera, espera] and all(p[1].get("desconto_pct") == 7 for p in posts), posts)
+        c.close()
+        print("\n".join(res))
+
     elif modo == "pesquisa_avisos":
         # CAMP-PESQUISA avisos 29/11/2026 · Rafael: resumo diário por e-mail das respostas e alerta imediato de nota baixa.
         # Desligado sem destinatários; uma vez por dia, não antes da hora; alerta agrupado e no máximo 1 e-mail a cada 15 min; sem dado pessoal.
@@ -27600,6 +27635,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Avisos do acervo: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 11, "Avisos do acervo: todas as verificações rodaram")
+print("Pesquisa da visita: prazo de 7 dias para responder no convite TR35 (migração 275 só troca o padrão antigo)")
+rc, out = rodar("pesquisa_prazo", f"{tmp}/pesquisa_prazo.db")
+if rc != 0: ok(False, f"teste pesquisa_prazo não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Prazo da pesquisa: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 5, "Prazo da pesquisa: todas as verificações rodaram")
 rc, out = rodar("ingressos_painel", f"{tmp}/ingressos_painel.db")
 if rc != 0: ok(False, f"teste ingressos_painel não rodou -> {out[-1500:]}")
 else:
