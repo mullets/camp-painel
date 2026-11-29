@@ -99,6 +99,7 @@ MODOS_RAPIDOS |= {"financeiro_mp_saida_sem_direcao"}   # CAMP-FIN 24/11/2026: Pi
 MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guiada (fases, próximo passo, guia da fase, captação, campos na página; linha própria)
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
 _ADIANTADOS = {}      # (modo, db) -> (rc, saída) dos modos rodados em paralelo no começo (ver adiantar_em_paralelo)
@@ -20568,6 +20569,150 @@ def filho(modo):
         ig._gravar(c, {"id": 990, "data": "2026-11-20", "hora": "10:00", "situacao": "pago", "pessoas": 1, "entraram": 1, "entrada_em": "2026-11-20T13:05:00Z", "ultima_entrada_em": "2026-11-20T13:06:00Z"})
         ver("ingressos: entrada_em e ultima_entrada_em vindos do site ficam guardados", tuple(c.execute("SELECT entrada_em, ultima_entrada_em FROM ingresso WHERE site_id=990").fetchone()) == ("2026-11-20 13:05:00", "2026-11-20 13:06:00"))
         for l in res: print(l)
+    elif modo == "pesquisa_avisos":
+        # CAMP-PESQUISA avisos 29/11/2026 · Rafael: resumo diário por e-mail das respostas e alerta imediato de nota baixa.
+        # Desligado sem destinatários; uma vez por dia, não antes da hora; alerta agrupado e no máximo 1 e-mail a cada 15 min; sem dado pessoal.
+        # Site FALSO e envio FALSO (nenhum e-mail real: o envio de verdade levanta se for chamado).
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j, sys as _sys
+        from datetime import datetime as _dt_, timedelta as _td_, timezone as _tz_
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq, email_envio
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cfg = dict(c.execute("SELECT chave, valor FROM configuracao WHERE chave LIKE 'pesquisa.%'").fetchall())
+        ver("migração 272: sem destinatários (desligado), resumo às 8h, alerta ligado, limiares 6 e 2, sem 'sem respostas'",
+            cfg.get("pesquisa.avisos_para") == "" and cfg.get("pesquisa.resumo_hora") == "8" and cfg.get("pesquisa.alertas") == "1" and cfg.get("pesquisa.alerta_nps_max") == "6"
+            and cfg.get("pesquisa.alerta_satisf_max") == "2" and cfg.get("pesquisa.resumo_sem_respostas") == "0", cfg)
+        def _proibido(*a, **k): raise RuntimeError("envio real chamado no teste")
+        email_envio.enviar = _proibido
+        enviados = []
+        pq._mandar = lambda smtp, para, titulo, corpo: enviados.append((para, titulo, corpo))
+        for k, v in (("smtp.host", "smtp.falso.invalid"), ("smtp.remetente", "painel@camp.arq.br"), ("painel.url", "https://painel.camp.arq.br")):
+            c.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,'x',0) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor", (k, v))
+        c.commit()
+        M = _j.loads((RAIZ / "backend" / "app" / "pesquisa_mapa_padrao.json").read_text(encoding="utf-8"))["campos"]
+        agora_utc = _dt_.now(_tz_.utc)
+        def item(i, q1, q3, q4="", q20="", q5=("Não",), q5d="", sessao="JM-20261129-1000", horas=1):
+            q = (agora_utc - _td_(hours=horas)).isoformat()
+            campos = [{"key": "question_q1", "rotulo": M["q1"]["label"], "tipo": "LINEAR_SCALE", "valor": q1},
+                      {"key": "question_q3", "rotulo": M["q3"]["label"], "tipo": "LINEAR_SCALE", "valor": q3},
+                      {"key": "question_q4", "rotulo": M["q4"]["label"], "tipo": "TEXTAREA", "valor": q4},
+                      {"key": "question_q5", "rotulo": M["q5"]["label"], "tipo": "CHECKBOXES", "valor": list(q5)},
+                      {"key": "question_q5d", "rotulo": M["q5_detalhe"]["label"], "tipo": "TEXTAREA", "valor": q5d},
+                      {"key": "question_q20", "rotulo": M["q20"]["label"], "tipo": "TEXTAREA", "valor": q20},
+                      {"key": "question_mail", "rotulo": "E-mail", "tipo": "INPUT_EMAIL", "valor": "visitante.secreto@exemplo.com"}]
+            return {"id": 7000 + i, "resposta_id": f"aviso-{i}", "formulario": "jePYea", "recebida_em": q, "respondida_em": q, "sessao": sessao, "convite": "",
+                    "campos": campos, "optin": False, "anonimizado": False, "alterado_em": q}
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados
+            def json(s): return s._d
+        class H:
+            itens = []
+            def get(s, path, params=None): return Resp(200, {"itens": H.itens, "agora": agora_utc.isoformat()})
+        class WPF:
+            h = H()
+        pq._wp = lambda: WPF()
+        def coletar(itens): H.itens = itens; return pq.coletar(c, WPF())
+        # ---- sem destinatários: nada sai, nada fica na fila
+        r0 = coletar([item(1, 1, 2, q20="Atendimento ruim, falei com Maria Fernanda Souza (11) 98888-7777")])
+        ver("sem destinatários: nota baixa não gera alerta nem fila; resumo não sai", not enviados and r0.get("alerta", {}).get("motivo") == "desligado" and pq._estado(c, "alerta_fila") in ("", "[]")
+            and pq.resumo_email(c, agora=_dt_(2026, 11, 30, 9, 0)).get("motivo") == "sem destinatários", (r0, enviados))
+        # ---- configuração pela tela (valida endereços e limites)
+        x = TestClient(app, raise_server_exceptions=False)
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        ruim = x.put("/api/pesquisa/config", json={"avisos_para": "equipe@camp.arq.br, isso-nao-e-email"})
+        fora = x.put("/api/pesquisa/config", json={"alerta_nps_max": 11})
+        bom = x.put("/api/pesquisa/config", json={"avisos_para": "equipe@camp.arq.br; rafa@camp.arq.br equipe@camp.arq.br", "resumo_hora": 8})
+        gc = x.get("/api/pesquisa/config").json()
+        ver("configuração: recusa endereço inválido e limiar fora de 0–10; grava a lista sem repetir; GET devolve os avisos",
+            ruim.status_code == 400 and fora.status_code == 400 and bom.status_code == 200 and gc["config"]["avisos_para"] == "equipe@camp.arq.br, rafa@camp.arq.br"
+            and gc["config"]["alertas"] is True and gc["config"]["alerta_satisf_max"] == 2 and "avisos" in gc, (ruim.text[:120], fora.status_code, gc.get("config")))
+        # ---- alerta: só nota baixa, agrupado na mesma busca, 1 e-mail por destinatário, sem dado pessoal
+        enviados.clear()
+        lote = [item(2, 5, 10, q4="A luz da sala."), item(3, 4, 6, q20="Faltou cadeira. Me liguem: joao.silva@gmail.com"),
+                item(4, 2, 8, q4="Achei confuso, quem me atendeu foi Carlos Eduardo Lima"), item(5, 5, 9, q5=("Sim, relacionada à mobilidade ou acessibilidade física",), q5d="A rampa estava fechada."),
+                item(6, 5, 9, q5=("Sim, relacionada à mobilidade ou acessibilidade física",), q5d=""), item(7, 1, 0, sessao="teste-x")]
+        r1 = coletar(lote)
+        al = [e for e in enviados if "nota baixa" in e[1]]
+        corpo = al[0][2] if al else ""
+        ids = {r[0]: r[1] for r in c.execute("SELECT resposta_id, id FROM pesquisa_resposta")}
+        ver("alerta: uma busca com 3 notas baixas (recomendação 6, satisfação 2, dificuldade com detalhe) = 1 e-mail por destinatário, as 3 juntas",
+            len(al) == 2 and {e[0] for e in al} == {"equipe@camp.arq.br", "rafa@camp.arq.br"} and "3 respostas com nota baixa" in al[0][1]
+            and all(f"Resposta {ids[f'aviso-{i}']}" in corpo for i in (3, 4, 5)), [e[1] for e in enviados])
+        ver("alerta: fora o que não é nota baixa (10/5, dificuldade sem detalhe) e a resposta de teste",
+            all(f"Resposta {ids[f'aviso-{i}']} " not in corpo for i in (2, 6, 7)) and "A luz da sala" not in corpo, corpo[:300])
+        ver("alerta: notas e comentários vão; e-mail, telefone e nome de quem respondeu não",
+            "recomendação 6 de 10" in corpo and "satisfação 2 de 5" in corpo and "relatou dificuldade de acesso" in corpo and "A rampa estava fechada." in corpo
+            and "[e-mail]" in corpo and "[nome]" in corpo and "joao.silva" not in corpo and "Carlos Eduardo" not in corpo and "visitante.secreto" not in corpo, corpo[:400])
+        ver("alerta: link para a resposta no painel (aba Respostas abertas, no dia)", "https://painel.camp.arq.br/#pesquisa/abertas?p=personalizado&de=" in corpo, corpo[-300:])
+        # ---- limite: segunda nota baixa em menos de 15 min espera e sai junta depois
+        enviados.clear()
+        r2 = coletar([item(8, 3, 2, q20="Demorou para começar.")])
+        r3 = coletar([item(9, 1, 1)])
+        espera = pq._estado(c, "alerta_fila")
+        ver("limite: notas baixas a menos de 15 min do último alerta não mandam e-mail; ficam na fila", not enviados and r2["alerta"].get("motivo") == "aguardando intervalo"
+            and r3["alerta"].get("na_fila") == 2, (r2.get("alerta"), r3.get("alerta"), espera))
+        depois = pq._agora() + _td_(minutes=16)
+        r4 = pq.alertar(c, [], agora=depois)
+        ver("limite: passados 15 min, um só e-mail por destinatário com as 2 que esperavam; a fila esvazia", r4.get("enviado") and len(enviados) == 2 and "2 respostas com nota baixa" in enviados[0][1]
+            and pq._estado(c, "alerta_fila") == "[]", (r4.get("titulo"), len(enviados)))
+        enviados.clear()
+        pq.alertar(c, [], agora=depois + _td_(minutes=20))
+        ver("limite: sem nada novo, não repete o alerta", not enviados)
+        # ---- alertas desligados: só o resumo
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa.alertas'"); c.commit()
+        pq._estado_set(c, "alerta_ultimo", ""); c.commit()
+        coletar([item(10, 1, 0)])
+        ver("alerta desligado (caixa desmarcada): nota baixa não manda e-mail", not enviados)
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='pesquisa.alertas'"); c.commit()
+        # ---- resumo diário
+        enviados.clear()
+        hoje = _dt_.now(pq.FUSO).replace(tzinfo=None)
+        cedo = pq.resumo_email(c, agora=hoje.replace(hour=7, minute=50))
+        ver("resumo: antes das 8h não sai", cedo.get("motivo") == "antes das 8h" and not enviados, cedo)
+        rr = pq.resumo_email(c, agora=hoje.replace(hour=8, minute=5))
+        validas = c.execute("SELECT COUNT(*) FROM pesquisa_resposta WHERE teste=0 AND duplicada=0").fetchone()[0]
+        corpo = enviados[0][2] if enviados else ""
+        ver("resumo: às 8h sai para os 2 destinatários, com as respostas válidas novas (sem a de teste)", rr.get("enviado") and len(enviados) == 2 and rr["n"] == validas
+            and f"Respostas novas desde o último resumo: {validas}" in corpo, (rr.get("n"), validas, rr.get("erro")))
+        ver("resumo: satisfação média, NPS do dia e de 30 dias, taxa de resposta, notas baixas e link da tela",
+            "Satisfação média (1 a 5): " in corpo and "NPS das respostas novas: " in corpo and "NPS dos últimos 30 dias: " in corpo and "Taxa de resposta" in corpo
+            and "Notas baixas (recomendação até 6, satisfação até 2 ou dificuldade de acesso): " in corpo and "https://painel.camp.arq.br/#pesquisa/resultados" in corpo, corpo[:500])
+        ver("resumo: respostas abertas (q4, q20, detalhe da dificuldade) sem e-mail, telefone nem nome",
+            "A luz da sala." in corpo and "Demorou para começar." in corpo and "A rampa estava fechada." in corpo and "[telefone]" in corpo
+            and "98888" not in corpo and "Maria Fernanda" not in corpo and "joao.silva" not in corpo and "visitante.secreto" not in corpo, corpo[:600])
+        enviados.clear()
+        de_novo = pq.resumo_email(c, agora=hoje.replace(hour=15))
+        ver("resumo: uma vez por dia (a segunda volta do dia não manda)", de_novo.get("motivo") == "já enviado hoje" and not enviados, de_novo)
+        amanha = hoje + _td_(days=1)
+        vazio = pq.resumo_email(c, agora=amanha.replace(hour=9))
+        ver("resumo: dia seguinte sem respostas novas não manda nada (padrão)", vazio.get("motivo") == "sem respostas novas" and not enviados, vazio)
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='pesquisa.resumo_sem_respostas'"); c.commit()
+        d2 = hoje + _td_(days=2)
+        sr = pq.resumo_email(c, agora=d2.replace(hour=9))
+        ver("resumo: com 'Mandar o resumo mesmo sem respostas novas', manda 'Sem respostas novas'", sr.get("enviado") and enviados and "sem respostas novas" in enviados[0][1] and "Sem respostas novas desde o último resumo." in enviados[0][2], sr.get("titulo"))
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa.resumo_sem_respostas'"); c.commit()
+        enviados.clear()
+        coletar([item(11, 5, 10, q4="Muito bom.")])
+        enviados.clear()
+        t = x.post("/api/pesquisa/avisos/teste")
+        d3 = hoje + _td_(days=3)
+        rd = pq.resumo_email(c, agora=d3.replace(hour=9))
+        ver("Enviar um teste agora: manda já ([teste]) e não conta: o resumo seguinte traz a mesma resposta", t.status_code == 200 and enviados and enviados[0][1].startswith("[teste]")
+            and rd.get("enviado") and rd.get("n") == 1, (t.text[:200], rd.get("n")))
+        # ---- registro sem dado pessoal; SMTP falho não trava
+        logs = " ".join(str(tuple(r)) for r in c.execute("SELECT * FROM pesquisa_aviso_envio"))
+        ver("registro dos avisos: só contagens e ids internos (nenhum e-mail ou texto de quem respondeu)", logs and "joao.silva" not in logs and "visitante" not in logs and "rampa" not in logs, logs[:200])
+        c.execute("UPDATE configuracao SET valor='' WHERE chave='smtp.host'"); c.commit()
+        enviados.clear(); pq._estado_set(c, "alerta_ultimo", ""); c.commit()
+        r5 = coletar([item(12, 1, 0)])
+        ver("SMTP não configurado: a busca segue (sem erro), o alerta fica na fila para depois", r5.get("erro") is None and r5["novos"] == 1 and not enviados
+            and "SMTP" in (r5.get("alerta") or {}).get("erro", "") and len(_j.loads(pq._estado(c, "alerta_fila"))) == 1, r5)
+        for l in res: print(l)
     elif modo == "ingressos_painel":
         # CAMP-INGRESSOS 19/11/2026 · Ingressos da visita guiada à Residência João Marino: busca no site (GET /painel/ingressos, contrato
         # 1.18; cliente FALSO), incremental, turmas e vagas, contas do mês por turma, filtros, CSV para o Excel, reenviar, papéis e LGPD.
@@ -27171,6 +27316,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Pesquisa de público: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 34, "Pesquisa de público: todas as verificações rodaram")
+print("Pesquisa de público: resumo diário e alerta de nota baixa por e-mail (envio falso, sem dado pessoal)")
+rc, out = rodar("pesquisa_avisos", f"{tmp}/pesquisa_avisos.db")
+if rc != 0: ok(False, f"teste pesquisa_avisos não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Avisos da pesquisa: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 20, "Avisos da pesquisa: todas as verificações rodaram")
 rc, out = rodar("ingressos_painel", f"{tmp}/ingressos_painel.db")
 if rc != 0: ok(False, f"teste ingressos_painel não rodou -> {out[-1500:]}")
 else:
