@@ -15,8 +15,10 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms)); const chk=(ok,m)=>{ if(!ok) pr
   const faz={};
   const TECLAS=['0','y',...Object.values(JSON.parse(w.eval('JSON.stringify(NAV_ATALHOS)'))).map(x=>x.toLowerCase())];   // as teclas vêm da TABELA (um atalho novo nunca escapa da auditoria); '0' e 'y' são controles que não fazem nada (CAMP-EMAIL 20/11: o Z virou Ingressos; o Y, que era Quem aceita e-mails, ficou livre)
   for(const k of TECLAS){ w.location.hash='#config'; await sleep(250); tecla(k); await sleep(450); const r=rota(); faz[k]=(r==='config'&&!(k==='c'||k==='9'))?null:r; if(k==='c')faz[k]=r; }
-  const ordem=[...d.querySelectorAll('#nav button[data-v]')].map(b=>b.dataset.v);
+  const SEM_TECLA=['pesquisa','vouchers'];   // CAMP-PESQUISA 29/11/2026: no menu sem tecla própria (não há letra livre); como em scripts/check_ui.py
+  const ordem=[...d.querySelectorAll('#nav button[data-v]')].map(b=>b.dataset.v).filter(v=>!SEM_TECLA.includes(v));
   for(const [view,k] of Object.entries(anunciado)){
+    if(!k&&SEM_TECLA.includes(view))continue;
     if(!k){ linhas.push(`ERRO menu "${view}" ficou SEM tecla`); chk(false,`menu: "${view}" não anuncia tecla`); continue }
     const ok=faz[k.toLowerCase()]===view; linhas.push(`${ok?'ok ':'ERRO'} menu "${view}" anuncia ${k} -> a tecla ${k} vai para "${faz[k.toLowerCase()]}"`); chk(ok,`menu: "${view}" anuncia a tecla ${k}, mas a tecla ${k} abre "${faz[k.toLowerCase()]}"`) }
   // regra (CAMP-154/UX-28): 1–5 são Precisa de você · Projetos · Fundos · Pedidos de alta resolução · Máquinas
