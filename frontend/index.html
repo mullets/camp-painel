@@ -2922,6 +2922,72 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
 .pc-home .pc-home-n b{color:var(--ink)}.pc-home .pc-home-n .r b{color:var(--red)}.pc-home .pc-home-n .a b{color:var(--amber)}
 @media (max-width:900px){.pc-grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:720px){.pc-lista th,.pc-lista td{padding-left:6px;padding-right:6px}.pc-obr li{grid-template-columns:minmax(0,1fr)}.pc-obr li .pc-acoes{justify-self:start}.pc-orc-t thead{display:none}.pc-orc-t,.pc-orc-t tbody,.pc-orc-t tfoot{display:block}.pc-orc-t tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 8px;padding:10px 0;border-bottom:1px solid var(--line2)}.pc-orc-t td,.pc-orc-t th{display:block;border:0;padding:0;text-align:left}.pc-orc-t td:first-child,.pc-orc-t th:first-child{display:none}.pc-orc-t .pc-desc,.pc-orc-t tfoot th:nth-child(2),.pc-orc-t .pc-uso{grid-column:1/-1}.pc-orc-t .pc-desc small{overflow-wrap:anywhere}.pc-orc-t [data-l]::before{content:attr(data-l);display:block;font-size:var(--fs-sm2);color:var(--ink2);font-weight:400}.pc-orc-t .pc-ed:empty{display:none}.pc-orc-t .pc-n-m{display:inline}.pc-lista .tag{white-space:normal}.pc-form .pc-2{grid-template-columns:1fr}.pc-tl-l{grid-template-columns:minmax(0,1fr)}.pc-lista .pc-col-prog{display:none}.pc-dl{grid-template-columns:minmax(0,1fr)}.pc-dl dt{margin-top:6px}}
+/* CAMP-PESQUISA (29/11/2026): Pesquisa de público. Gráficos em SVG próprio; cores pelos tokens (escuro e claro), divergente vermelho ↔ cinza ↔ azul */
+:root{--pq-d1:#B22E2E;--pq-d2:#E39A92;--pq-d3:#C3C8CE;--pq-d4:#8FB0DE;--pq-d5:#1E4B8F;--pq-trk:var(--surface2)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--pq-d1:#E37070;--pq-d2:#8E4444;--pq-d3:#4A525B;--pq-d4:#3E5F93;--pq-d5:#7FA6E6;--pq-trk:#2A3440}}
+:root[data-theme="dark"]{--pq-d1:#E37070;--pq-d2:#8E4444;--pq-d3:#4A525B;--pq-d4:#3E5F93;--pq-d5:#7FA6E6;--pq-trk:#2A3440}
+#v-pesquisa .pq-filtros .filterbar{border:0}
+#v-pesquisa .pq-filtros label{display:inline-flex;gap:6px;align-items:center;color:var(--ink2);font-size:var(--fs-sm)}
+.pq-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:14px 0 18px}
+.pq-kpi{border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;background:var(--surface);display:flex;flex-direction:column;gap:4px;min-width:0}
+.pq-kpi .l{font-size:var(--fs-sm);color:var(--ink2);font-weight:600}
+.pq-kpi .v{font-family:var(--mono);font-size:var(--fs-metric);line-height:1.1;color:var(--ink)}
+.pq-kpi .v small{font-size:var(--fs-sm);color:var(--ink3);font-family:var(--sans);margin-left:4px}
+.pq-kpi .d,.pq-kpi .b{font-size:var(--fs-xs);color:var(--ink3)}
+.pq-kpi .d b{color:var(--ink2);font-weight:600}
+.pq-kpi .ins{font-size:var(--fs-md);color:var(--ink3);font-family:var(--sans)}
+.pq-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pq-grade.tres{grid-template-columns:repeat(3,minmax(0,1fr))}.pq-grade.tres .pq-row{grid-template-columns:minmax(0,52%) minmax(0,1fr) 88px}
+.pq-fig{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:14px 16px;margin:0;min-width:0}
+.pq-fig.larga{grid-column:1/-1}
+.pq-fig>header{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}
+.pq-fig h3{margin:0;font-size:var(--fs-base);font-weight:600}
+.pq-fig header p{margin:2px 0 0;font-size:var(--fs-xs);color:var(--ink3)}
+.pq-fig header .btn{margin-left:auto;padding:3px 8px;font-size:var(--fs-xs)}
+.pq-fig table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+.pq-fig td,.pq-fig th{padding:4px 6px;border-bottom:1px solid var(--line2);text-align:left}
+.pq-fig td.n,.pq-fig th.n{text-align:right;font-family:var(--mono)}
+.pq-rows{display:grid;gap:6px}
+.pq-row{display:grid;grid-template-columns:minmax(0,44%) minmax(0,1fr) 92px;gap:10px;align-items:center;font-size:var(--fs-sm)}
+.pq-row .pq-lab{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pq-row .pq-num{font-family:var(--mono);text-align:right;color:var(--ink)}
+.pq-row .pq-num small{color:var(--ink3)}.pq-stk .pq-num{font-family:var(--mono);text-align:right;white-space:nowrap}.pq-stk .pq-num small{color:var(--ink3)}
+.pq-fig p.help,#v-pesquisa>div>p.help{font-size:var(--fs-xs);color:var(--ink3);margin:8px 0 0}
+.pq-bar{width:100%;height:12px;display:block}
+.pq-trk{fill:var(--pq-trk)}.pq-val{fill:var(--blue)}
+.pq-s1{fill:var(--pq-d1)}.pq-s2{fill:var(--pq-d2)}.pq-s3{fill:var(--pq-d3)}.pq-s4{fill:var(--pq-d4)}.pq-s5{fill:var(--pq-d5)}
+.pq-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:var(--fs-xs);color:var(--ink2);margin-top:8px}
+.pq-leg i{display:inline-block;width:10px;height:10px;border-radius:var(--r-sm);margin-right:5px;vertical-align:-1px}
+.pq-leg i.pq-s1{background:var(--pq-d1)}.pq-leg i.pq-s2{background:var(--pq-d2)}.pq-leg i.pq-s3{background:var(--pq-d3)}.pq-leg i.pq-s4{background:var(--pq-d4)}.pq-leg i.pq-s5{background:var(--pq-d5)}
+.pq-stk{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr) 104px;gap:10px;align-items:center;font-size:var(--fs-sm);margin-bottom:8px}
+.pq-stk .pq-bar{height:16px}
+.pq-linha{width:100%;height:auto;display:block}
+.pq-linha .eixo{stroke:var(--line);stroke-width:1}.pq-linha .grade{stroke:var(--line2);stroke-width:1}
+.pq-linha text{fill:var(--ink3);font-size:var(--fs-2xs);font-family:var(--sans)}
+.pq-linha .serie{fill:none;stroke:var(--blue);stroke-width:2}
+.pq-linha .pt{fill:var(--blue);stroke:var(--surface);stroke-width:2}
+.pq-linha .alvo{fill:transparent}
+.pq-linha .ult{fill:var(--ink);font-weight:600}
+.pq-duas{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.pq-duas h4{margin:0 0 8px;font-size:var(--fs-sm);color:var(--ink2);font-weight:600}
+.pq-vazio{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:22px 24px;max-width:860px}
+.pq-vazio h2{margin:0 0 8px;font-size:var(--fs-lg)}
+.pq-vazio ol{margin:8px 0 0;padding-left:20px;color:var(--ink2)}
+.pq-ab{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pq-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.pq-card .meta{display:flex;gap:8px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--ink3);align-items:center}
+.pq-card blockquote{margin:0;padding:0 0 0 10px;border-left:2px solid var(--line-forte);color:var(--ink)}
+.pq-card blockquote small{display:block;color:var(--ink3);font-size:var(--fs-xs);margin-bottom:2px}
+.pq-card .temas{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pq-card .temas input{width:160px;padding:3px 8px;font-size:var(--fs-xs)}
+.pq-tema{display:inline-flex;gap:4px;align-items:center}
+.pq-tema button{border:0;background:none;color:var(--ink3);cursor:pointer;padding:0 2px}
+.pq-nota-detrator{color:var(--red)}.pq-nota-promotor{color:var(--blue)}
+.pq-oferta{border-left:3px solid var(--blue);padding:8px 12px;background:var(--blue-soft);color:var(--ink);margin:0 0 12px}
+.pq-cfg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 18px;padding:14px 16px}
+.pq-cfg .field{display:flex;flex-direction:column;gap:4px}
+@media (max-width:1200px){.pq-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.pq-grade.tres{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:820px){.pq-kpis,.pq-grade,.pq-grade.tres,.pq-ab,.pq-duas,.pq-cfg{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -3302,7 +3368,7 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
 
   <section class="content" id="v-ingressos">
     <div class="hdr"><div><h1>Ingressos <details class="ig-ajuda"><summary aria-label="Sobre a referência do Mercado Pago" title="Sobre a referência do Mercado Pago">referência no Mercado Pago</summary><div class="ig-ajuda-txt" role="note">A referência de cada pedido é a mesma do Mercado Pago (CAMP-INGRESSO-JM-AAAAMMDD-HHMM-n): no relatório de lá, busque CAMP-INGRESSO-JM e o mês (ex.: CAMP-INGRESSO-JM-202611). O Mercado Pago desconta a tarifa dele; aqui é o valor pago pelo visitante.</div></details></h1><p class="sub">Visita guiada à Residência João Marino vendida no site: turmas, vagas e a lista de presença de cada turma. Tem dados pessoais: só admin e master veem.</p></div>
-      <div class="act"><button type="button" class="btn" id="ig-sinc">Sincronizar agora</button></div></div>
+      <div class="act"><a class="btn" href="#pesquisa/resultados" data-pode="rota.pesquisa">Pesquisa de público</a><button type="button" class="btn" id="ig-sinc">Sincronizar agora</button></div></div>
     <p class="help" id="ig-busca" aria-live="polite"></p>
     <details class="ig-avisos-box"><summary><span class="ig-avisos-t">Avisos à equipe</span> <span id="ig-avisos-res" class="ig-avisos-res"></span></summary><p class="help" id="ig-avisos" aria-live="polite"></p></details>
     <div class="tabs ig-abas" id="ig-abas" role="tablist" aria-label="Como ver os ingressos"><button type="button" role="tab" class="on" id="ig-tab-mes" aria-selected="true" aria-controls="ig-aba-mes" tabindex="0" data-ig-aba="mes">Por mês</button><button type="button" role="tab" id="ig-tab-datas" aria-selected="false" aria-controls="ig-aba-datas" tabindex="-1" data-ig-aba="datas">Por data · lista de presença</button></div>
@@ -3343,6 +3409,24 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
       <tbody id="pat-lista"><tr><td class="empty">Carregando…</td></tr></tbody>
     </table></div></div>
     <p class="help">À vista, o pagamento é uma cobrança avulsa (aparece também em Cobranças avulsas, CAMP-COB). Em 12 meses, é uma assinatura do Mercado Pago (CAMP-PAT): cada mensalidade paga aparece no detalhe.</p>
+  </section>
+  <section class="content" id="v-pesquisa">
+    <div class="hdr"><div><h1>Pesquisa de público</h1><p class="sub">Satisfação e perfil de quem visitou a Residência João Marino, pelas respostas ao formulário da pesquisa (Tally). O convite sai por e-mail só para quem teve a entrada confirmada na portaria, 2 horas depois da entrada. Só admin e master veem.</p></div>
+      <div class="act"><button type="button" class="btn" id="pq-sinc">Sincronizar agora</button><a class="btn" id="pq-csv" href="/api/pesquisa/agregados.csv" download>Indicadores (CSV)</a><a class="btn" id="pq-xlsx" href="/api/pesquisa/agregados.xlsx" download>Indicadores (Excel)</a><a class="btn" id="pq-resp" href="/api/pesquisa/respostas.csv" download title="Uma linha por resposta, sem e-mail">Respostas (CSV)</a><button type="button" class="btn pri" id="pq-rel">Gerar relatório</button></div></div>
+    <p class="help" id="pq-sit" aria-live="polite"></p>
+    <div class="panel pq-filtros"><div class="filterbar">
+      <label>Período <select id="pq-preset" class="btn" aria-label="Período"><option value="este_mes">Este mês</option><option value="ultimo_mes">Último mês</option><option value="trimestre">Últimos 90 dias</option><option value="ano">Este ano</option><option value="personalizado">Personalizado</option></select></label>
+      <label id="pq-de-l" hidden>de <input type="date" id="pq-de" class="btn" aria-label="De"></label><label id="pq-ate-l" hidden>até <input type="date" id="pq-ate" class="btn" aria-label="Até"></label>
+      <label>Sessão <select id="pq-sessao" class="btn" aria-label="Sessão da visita"><option value="">Todas as sessões</option></select></label>
+      <label><input type="checkbox" id="pq-comp" checked> Comparar com o período anterior</label>
+      <span class="help" id="pq-per"></span></div></div>
+    <div class="abas-sit" id="pq-abas" role="group" aria-label="Partes da pesquisa">
+      <button type="button" class="btn on" data-pq-aba="resultados" aria-pressed="true">Resultados</button><button type="button" class="btn" data-pq-aba="abertas" aria-pressed="false">Respostas abertas</button><button type="button" class="btn" data-pq-aba="convites" aria-pressed="false">Convites</button><button type="button" class="btn" data-pq-aba="mapa" aria-pressed="false">Correspondência das perguntas</button><button type="button" class="btn" data-pq-aba="config" aria-pressed="false">Configuração</button></div>
+    <div id="pq-resultados" data-pq-parte="resultados"><p class="help">Carregando…</p></div>
+    <div id="pq-abertas" data-pq-parte="abertas" hidden></div>
+    <div id="pq-convites" data-pq-parte="convites" hidden></div>
+    <div id="pq-mapa" data-pq-parte="mapa" hidden></div>
+    <div id="pq-config" data-pq-parte="config" hidden></div>
   </section>
   <section class="content" id="v-financeiro">
     <div class="fin-topo">
@@ -3476,7 +3560,7 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
   <section class="content" id="v-relatorios">
     <div class="rel-cab-impressao" id="rel-cab"></div>
     <div class="hdr"><div><h1>Relatórios</h1><p class="sub">Os números do acervo num período, para prestação de contas: folhas digitalizadas, publicações, pedidos de material, problemas e acessos ao site.</p></div>
-      <div class="act rel-acoes"><button class="btn pri" id="rel-imprimir" data-leitura="pode" onclick="imprimirRelatorio()">Imprimir / salvar PDF</button></div></div>
+      <div class="act rel-acoes"><a class="btn" href="#pesquisa/resultados" data-pode="rota.pesquisa" title="Satisfação e perfil de quem visitou a Residência João Marino">Pesquisa de público</a><button class="btn pri" id="rel-imprimir" data-leitura="pode" onclick="imprimirRelatorio()">Imprimir / salvar PDF</button></div></div>
     <div class="panel rel-filtro"><div class="filterbar">
       <div class="rel-atalhos" role="group" aria-label="Atalhos de período"><button class="btn sm" data-rel-atalho="mes_passado" aria-pressed="false">Mês passado</button><button class="btn sm" data-rel-atalho="ano" aria-pressed="true">Ano corrente</button><button class="btn sm" data-rel-atalho="12m" aria-pressed="false">Últimos 12 meses</button></div>
       <label class="rel-data">De <input id="rel-de" type="date" class="btn" onchange="relatorioPeriodoLivre()"></label><label class="rel-data">Até <input id="rel-ate" type="date" class="btn" onchange="relatorioPeriodoLivre()"></label>
@@ -3730,7 +3814,7 @@ const navEl=document.getElementById('nav');
 function show(v,sec){document.querySelectorAll('.content').forEach(s=>{const on=s.id==='v-'+v;s.classList.toggle('on',on);s.hidden=!on});   /* UX-27: tela inativa com hidden (fora do leitor de tela; um só h1 por tela) */navEl.querySelectorAll('button').forEach(b=>{const on=!!sec&&b.dataset.v===sec;   /* CAMP-UX: sem tela do menu (Sem acesso), "Busca" e "Mais" (sem data-v) não ficam acesos */b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   {const a=navEl.querySelector('button.on');if(a&&a.classList.contains('nav-sec')&&typeof navSecAbrir==='function')navSecAbrir(true)}   /* CAMP-154: a tela atual é um item do "Mais": ele aparece aberto */
   document.querySelector('.main').scrollTo(0,0);closeDrawer()}
-const TITLES={painel:'Precisa de você',duplicatas:'Duplicatas',conferir:'Conferir folhas',decisoes:'Decisões',filas:'Material novo',solicitacoes:'Pedidos de alta resolução',inscricoes:'Inscrições',amigos:'Amigos da CAMP',ingressos:'Ingressos',cobrancas:'Cobranças avulsas',doacoes:'Doações de acervo',patrocinios:'Patrocínios',financeiro:'Financeiro',projetos_camp:'Projetos da CAMP',emails:'E-mails',erros:'Problemas',fundos:'Fundos',arquitetos:'Arquitetos',projetos:'Projetos',etiquetas:'Etiquetas',localizacao:'Onde está guardado',emprestimos:'Empréstimos',estante:'Ler etiqueta',estacoes:'Máquinas',uso:'Downloads',auditoria:'Histórico de ações',relatorios:'Relatórios',visitas:'Visitas ao site',config:'Configurações',caminho:'Como o material anda',glossario:'Glossário',qualidade:'Qualidade do CAMP Vision'};
+const TITLES={painel:'Precisa de você',duplicatas:'Duplicatas',conferir:'Conferir folhas',decisoes:'Decisões',filas:'Material novo',solicitacoes:'Pedidos de alta resolução',inscricoes:'Inscrições',amigos:'Amigos da CAMP',ingressos:'Ingressos',cobrancas:'Cobranças avulsas',doacoes:'Doações de acervo',patrocinios:'Patrocínios',pesquisa:'Pesquisa de público',financeiro:'Financeiro',projetos_camp:'Projetos da CAMP',emails:'E-mails',erros:'Problemas',fundos:'Fundos',arquitetos:'Arquitetos',projetos:'Projetos',etiquetas:'Etiquetas',localizacao:'Onde está guardado',emprestimos:'Empréstimos',estante:'Ler etiqueta',estacoes:'Máquinas',uso:'Downloads',auditoria:'Histórico de ações',relatorios:'Relatórios',visitas:'Visitas ao site',config:'Configurações',caminho:'Como o material anda',glossario:'Glossário',qualidade:'Qualidade do CAMP Vision'};
 let NAV_INDEX=Number(history.state&&history.state.campIndex)||0;
 function rotaAtual(){return (history.state&&history.state.campRoute)||location.hash.slice(1)||'painel'}
 function salvarContextoNavegacao(){const st={...(history.state||{}),camp:true,campIndex:NAV_INDEX,campRoute:rotaAtual(),campScroll:mainEl.scrollTop||0};history.replaceState(st,'',location.href)}
@@ -3746,14 +3830,14 @@ function crumbs(route){const [v,arg]=route.split('/');const H=`<a onclick="go('p
   else if(v==='projeto'){const p=projOf(arg)||PROJ_INFO[arg]||{f:arg.slice(0,4)},fn=p.fn||fundoNome(p.f);out.push(...raiz(p,fn),`<b>${escHtml(arg)}${p.t&&p.t!==arg?' · '+escHtml(tituloExibicao(p.t)):''}</b>`)}
   else if((v==='duplicatas'||v==='conferir')&&arg){const p=projOf(arg)||PROJ_INFO[arg]||{f:arg.slice(0,4)},fn=p.fn||fundoNome(p.f);out.push(...raiz(p,fn),`<a onclick="nav('projeto/${escHtml(arg)}')">${escHtml(arg)}${p.t&&p.t!==arg?' · '+escHtml(tituloExibicao(p.t)):''}</a>`,`<b>${v==='conferir'?'Conferir folhas':'Duplicatas'}</b>`)}
   else if(v==='item'){const pc=arg.slice(0,10),p=projOf(pc)||PROJ_INFO[pc]||{f:pc.slice(0,4)},fn=p.fn||fundoNome(p.f);out.push(...raiz(p,fn),`<a onclick="nav('projeto/${escHtml(pc)}')">${escHtml(pc)}${p.t&&p.t!==pc?' · '+escHtml(tituloExibicao(p.t)):''}</a>`,`<b>folha ${escHtml(arg.slice(-6))}</b>`)}
-  else if(v&&v!=='painel'){const grp={fundos:'Acervo',arquitetos:'Acervo',etiquetas:'Acervo',localizacao:'Acervo',estante:'Acervo',emprestimos:'Acervo',solicitacoes:'Público e processos',inscricoes:'Público e processos',amigos:'Público e processos',uso:'Público e processos',ingressos:'Público e processos',cobrancas:'Público e processos',doacoes:'Público e processos',patrocinios:'Público e processos',visitas:'Público e processos',relatorios:'Público e processos',auditoria:'Administração',financeiro:'Administração',projetos_camp:'Administração',emails:'Administração',qualidade:'Administração',estacoes:'Administração',config:'Administração',caminho:'Ajuda',glossario:'Ajuda'}[v]   /* §3 (antes UX-28): a trilha usa os grupos do menu; os itens de Principal (Precisa de você, Material novo, Problemas, Decisões, Projetos) não repetem o grupo */;if(grp)out.push(`<span>${grp}</span>`);out.push(`<b>${TITLES[v]}</b>`)}
+  else if(v&&v!=='painel'){const grp={fundos:'Acervo',arquitetos:'Acervo',etiquetas:'Acervo',localizacao:'Acervo',estante:'Acervo',emprestimos:'Acervo',solicitacoes:'Público e processos',inscricoes:'Público e processos',amigos:'Público e processos',uso:'Público e processos',ingressos:'Público e processos',cobrancas:'Público e processos',doacoes:'Público e processos',patrocinios:'Público e processos',pesquisa:'Público e processos',visitas:'Público e processos',relatorios:'Público e processos',auditoria:'Administração',financeiro:'Administração',projetos_camp:'Administração',emails:'Administração',qualidade:'Administração',estacoes:'Administração',config:'Administração',caminho:'Ajuda',glossario:'Ajuda'}[v]   /* §3 (antes UX-28): a trilha usa os grupos do menu; os itens de Principal (Precisa de você, Material novo, Problemas, Decisões, Projetos) não repetem o grupo */;if(grp)out.push(`<span>${grp}</span>`);out.push(`<b>${TITLES[v]}</b>`)}
   else out.push('<b>Precisa de você</b>');
   document.getElementById('gcrumb').innerHTML=out.join(S)}
 function mostrarNaoEncontrado(titulo,detalhe,fallback='painel'){let sec=document.getElementById('v-nao-encontrado');if(!sec){sec=document.createElement('section');sec.className='content';sec.id='v-nao-encontrado';document.getElementById('drawer').before(sec)}const semAcesso=titulo==='Sem acesso';   /* §20: sem permissão diz o porquê e quem autoriza, no componente de estados */
   sec.innerHTML=`<div class="hdr"><div><h1>${escHtml(titulo)}</h1></div></div>${estadoHTML(semAcesso?'sem-permissao':'vazio',{titulo:detalhe,texto:semAcesso?'O seu papel neste painel não abre esta página.':'',quem:semAcesso?'um administrador (o Rafael)':'',acoes:`<button class="btn pri" onclick="go('${fallback}')">Voltar</button>`})}`;show('nao-encontrado');document.getElementById('where').innerHTML=`<b>${escHtml(titulo)}</b>`;document.getElementById('gcrumb').innerHTML=`<b>${escHtml(titulo)}</b>`}   /* CAMP-UX: a trilha dizia "Não encontrado" também na tela Sem acesso */
 const PAPEL_NIVEL={leitura:1,operador:2,admin:3,master:4};
 // UMA regra: papel mínimo de cada ação/tela. O servidor continua sendo a garantia (devolve 403); aqui o botão simplesmente não aparece para quem não pode.
-const PODE={'estante.registrar':'operador','estante.mover':'operador','projeto.criar':'admin','projeto.editar':'admin','projetos.lote':'admin','arquiteto.cadastrar':'admin','problema.resolver':'operador','pedido.mudar':'operador','rota.estacoes':'operador','rota.uso':'admin','rota.inscricoes':'admin','rota.amigos':'admin','rota.emails':'admin','rota.ingressos':'admin','rota.cobrancas':'admin','rota.doacoes':'admin','rota.patrocinios':'admin','rota.financeiro':'admin','rota.projetos_camp':'admin','rota.auditoria':'admin','rota.qualidade':'admin','rota.config':'admin','fundo.reservar':'admin','fundo.sigla':'admin','fundos.exportar':'operador','qnap.varrer':'operador','lote.novo':'operador','emprestimo.criar':'operador','emprestimo.devolver':'operador','analytics.diagnostico':'admin'};
+const PODE={'estante.registrar':'operador','estante.mover':'operador','projeto.criar':'admin','projeto.editar':'admin','projetos.lote':'admin','arquiteto.cadastrar':'admin','problema.resolver':'operador','pedido.mudar':'operador','rota.estacoes':'operador','rota.uso':'admin','rota.inscricoes':'admin','rota.amigos':'admin','rota.emails':'admin','rota.ingressos':'admin','rota.cobrancas':'admin','rota.doacoes':'admin','rota.patrocinios':'admin','rota.pesquisa':'admin','rota.financeiro':'admin','rota.projetos_camp':'admin','rota.auditoria':'admin','rota.qualidade':'admin','rota.config':'admin','fundo.reservar':'admin','fundo.sigla':'admin','fundos.exportar':'operador','qnap.varrer':'operador','lote.novo':'operador','emprestimo.criar':'operador','emprestimo.devolver':'operador','analytics.diagnostico':'admin'};
 /* Redesenho §19: no celular o menu inteiro abre numa GAVETA pelo ☰ do cabeçalho (antes: barra de baixo com 5 destinos + "Mais").
    Aberta: o resto da tela fica inerte (o Tab não sai da gaveta); fecha com Esc, no fundo escurecido, ao escolher um item ou ao alargar a tela. */
 const MQ_CELULAR=window.matchMedia?matchMedia('(max-width:720px)'):{matches:false,addEventListener(){}};
@@ -3785,7 +3869,7 @@ function aplicarPermissoes(){document.querySelectorAll('[data-pode]').forEach(el
 function route_to(route){route=route||'painel';if(/^projeto\/[^/?]+\?/.test(route)){route=route.split('?')[0];try{history.replaceState({...(history.state||{}),camp:true,campRoute:route},'',location.hash)}catch(_){}}   /* CAMP-PROJETO 26/11: #projeto/F0xx-P0yyy?q=… — a rota é o projeto; o termo da busca fica no endereço (pjBuscaRestaurar) */if(/^financeiro\?/.test(route)){route=route.replace(/^financeiro\?/,'financeiro/geral?');try{history.replaceState({...(history.state||{}),campRoute:route},'','#'+route)}catch(_){}}   /* CAMP-FIN-CONSERTOS: o estado do Financeiro mora no endereço */
   {const ant={emkt:'emails/aceite',emailsite:'emails/modelos'}[route.split('/')[0]];if(ant){route=ant;try{history.replaceState({...(history.state||{}),campRoute:route},'','#'+route)}catch(_){}}}   /* CAMP-EMAIL (20/11): e-mails num lugar só; #emkt e #emailsite antigos abrem a aba */
   setTimeout(()=>{window.PJ_ROTA=route;vigiarMarca()},0);   /* exaustão CAMP-105: nova visita ao projeto (vindo de outra tela) reabre a gaveta do que trava; redesenhar na mesma visita não */
-  document.body.classList.toggle('na-painel',route.split('/')[0]==='painel');{const v0=route.split('/')[0];if(EU&&PODE['rota.'+v0]&&!pode('rota.'+v0)){setWhere('painel');crumbs('painel');mostrarNaoEncontrado('Sem acesso','Esta página é só para administradores. Fale com o Rafael.','painel');return}}setWhere(route);crumbs(route);montarPaginasAjuda();if(EU){const v=route.split('/')[0];if(v==='localizacao')carregarLocalizacoes();if(v==='estante')abrirEstante(route);else estnPararCamera();const a1=route.split('/')[1]||'';if(v==='emprestimos')carregarEmprestimos(a1||null);if(v==='decisoes')carregarDecisoes();if(v==='config')carregarVisitasConfig();if(v==='filas'){filaChegou(a1);carregarFilas()}if(v==='projetos'){projChegou(a1);carregarProjetosAPI({});avisoNomeDePasta();if(window.matchMedia&&matchMedia('(min-width:721px)').matches)setTimeout(()=>{const q=document.getElementById('proj-q');if(q&&document.activeElement===document.body)q.focus()},50)}if(v==='fundos'){if(a1)FUNDO_FILTRO=a1;carregarFundosAPI()}if(v==='solicitacoes')carregarSolicitacoes();if(v==='inscricoes')carregarInscricoes();if(v==='amigos')carregarAmigos();if(v==='emails')emTelaAba(a1);if(v==='ingressos')carregarIngressos();if(v==='cobrancas')carregarCobrancas();if(v==='doacoes')carregarDoacoes();if(v==='patrocinios')carregarPatrocinios();if(v==='financeiro')carregarFinanceiro(a1,route);if(v==='projetos_camp')carregarProjetosCamp(route);if(v==='erros'){cpRota(a1)}if(v==='painel'&&typeof carregarPainel==='function')carregarPainel();if(v==='estacoes'){estAba(a1,true);carregarEstacoes();setTimeout(()=>{if(estAdmin())carregarReplica();carregarAlertas()},1500)}if(v==='auditoria')carregarAuditoria();if(v==='qualidade')carregarQualidadeCV();if(v==='uso')carregarUso();if(v==='relatorios')carregarRelatorios();if(v==='visitas')carregarVisitas();if(v==='etiquetas')aplicarRotaEtiquetas(route);if(v==='arquitetos'&&/^\d+$/.test(a1)&&['admin','master'].includes(EU.papel))editarAgente(+a1)}const [v,arg]=route.split('/');if(v==='fundo'&&arg){show('fundo','fundos');showFundo(arg)}else if(v==='projeto'&&arg){if(window.PJ_ROTA!==route)window.PJ_GAV=null;show('projeto','projetos');showProjeto(arg)}else if(v==='item'&&arg){show('item','projetos');showItem(arg)}else if(v==='duplicatas'&&/^F\d{3}-P\d{4}$/.test(arg||'')){show('duplicatas','projetos');showDuplicatas(arg)}else if(v==='conferir'&&/^F\d{3}-P\d{4}$/.test(arg||'')){show('conferir','projetos');showConferir(arg,route.split('/')[2]||null)}else if(document.getElementById('v-'+v))show(v,v);else mostrarNaoEncontrado('Página não encontrada','A rota #'+route+' não existe neste painel.','painel')}
+  document.body.classList.toggle('na-painel',route.split('/')[0]==='painel');{const v0=route.split('/')[0];if(EU&&PODE['rota.'+v0]&&!pode('rota.'+v0)){setWhere('painel');crumbs('painel');mostrarNaoEncontrado('Sem acesso','Esta página é só para administradores. Fale com o Rafael.','painel');return}}setWhere(route);crumbs(route);montarPaginasAjuda();if(EU){const v=route.split('/')[0];if(v==='localizacao')carregarLocalizacoes();if(v==='estante')abrirEstante(route);else estnPararCamera();const a1=route.split('/')[1]||'';if(v==='emprestimos')carregarEmprestimos(a1||null);if(v==='decisoes')carregarDecisoes();if(v==='config')carregarVisitasConfig();if(v==='filas'){filaChegou(a1);carregarFilas()}if(v==='projetos'){projChegou(a1);carregarProjetosAPI({});avisoNomeDePasta();if(window.matchMedia&&matchMedia('(min-width:721px)').matches)setTimeout(()=>{const q=document.getElementById('proj-q');if(q&&document.activeElement===document.body)q.focus()},50)}if(v==='fundos'){if(a1)FUNDO_FILTRO=a1;carregarFundosAPI()}if(v==='solicitacoes')carregarSolicitacoes();if(v==='inscricoes')carregarInscricoes();if(v==='amigos')carregarAmigos();if(v==='emails')emTelaAba(a1);if(v==='ingressos')carregarIngressos();if(v==='cobrancas')carregarCobrancas();if(v==='doacoes')carregarDoacoes();if(v==='patrocinios')carregarPatrocinios();if(v==='pesquisa')carregarPesquisa();if(v==='financeiro')carregarFinanceiro(a1,route);if(v==='projetos_camp')carregarProjetosCamp(route);if(v==='erros'){cpRota(a1)}if(v==='painel'&&typeof carregarPainel==='function')carregarPainel();if(v==='estacoes'){estAba(a1,true);carregarEstacoes();setTimeout(()=>{if(estAdmin())carregarReplica();carregarAlertas()},1500)}if(v==='auditoria')carregarAuditoria();if(v==='qualidade')carregarQualidadeCV();if(v==='uso')carregarUso();if(v==='relatorios')carregarRelatorios();if(v==='visitas')carregarVisitas();if(v==='etiquetas')aplicarRotaEtiquetas(route);if(v==='arquitetos'&&/^\d+$/.test(a1)&&['admin','master'].includes(EU.papel))editarAgente(+a1)}const [v,arg]=route.split('/');if(v==='fundo'&&arg){show('fundo','fundos');showFundo(arg)}else if(v==='projeto'&&arg){if(window.PJ_ROTA!==route)window.PJ_GAV=null;show('projeto','projetos');showProjeto(arg)}else if(v==='item'&&arg){show('item','projetos');showItem(arg)}else if(v==='duplicatas'&&/^F\d{3}-P\d{4}$/.test(arg||'')){show('duplicatas','projetos');showDuplicatas(arg)}else if(v==='conferir'&&/^F\d{3}-P\d{4}$/.test(arg||'')){show('conferir','projetos');showConferir(arg,route.split('/')[2]||null)}else if(document.getElementById('v-'+v))show(v,v);else mostrarNaoEncontrado('Página não encontrada','A rota #'+route+' não existe neste painel.','painel')}
 if(!history.state||!history.state.camp){const r0=location.hash.slice(1)||'painel';history.replaceState({camp:true,campIndex:0,campRoute:r0,campScroll:0},'','#'+r0);NAV_INDEX=0}
 let POP_VOLTANDO=false;window.addEventListener('popstate',e=>{if(POP_VOLTANDO){POP_VOLTANDO=false;return}if(temAlteracoes()){POP_VOLTANDO=true;history.go(1);confirmarDescarte().then(ok=>{if(ok){ALTERACOES_PENDENTES.clear();atualizarDirtyUI();history.back()}});return}const st=e.state||{};NAV_INDEX=Number(st.campIndex)||0;const route=st.campRoute||location.hash.slice(1)||'painel';route_to(route);requestAnimationFrame(()=>{mainEl.scrollTop=Number(st.campScroll)||0})});
 navEl.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b)go(b.dataset.v)});
@@ -11486,6 +11570,209 @@ const patBRL=v=>'R$ '+Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits
 const patData=s=>s?String(s).slice(0,10).split('-').reverse().join('/'):'';
 const PAT_ASS={authorized:'ativa',pending:'aguardando o cartão',paused:'pausada',cancelled:'cancelada'};const patAss=s=>PAT_ASS[s]||s;
 function patPagTxt(x){if(x.consulta)return 'combinar com a equipe';if(x.modalidade==='mensal')return `${x.meses_pagos||0} de 12 mensalidades`+(x.assinatura_status?` · assinatura ${patAss(x.assinatura_status)}`:'');return x.valor_pago?'pago à vista':'à vista'+(x.cobranca_situacao?` · ${x.cobranca_situacao}`:'')}
+/* ---------- CAMP-PESQUISA (29/11/2026): Pesquisa de público (Rafael: "onde ficam os resultados, gráficos de público etc., bem bom pra relatórios").
+   Só admin e master. Gráficos em SVG próprio (sem biblioteca), cada um com título, aria e "Ver como tabela". Estado dos filtros no endereço
+   (#pesquisa/<aba>?p=&de=&ate=&s=&c=). n < 5: "n insuficiente", nunca percentual. Respostas falsas só nos testes (tests/pesquisa_semente.py). */
+const PQ={f:{p:'trimestre',de:'',ate:'',s:'',c:1},aba:'resultados',d:null,ab:{q:'',nota:'',tema:''}};
+const PQ_ABAS=['resultados','abertas','convites','mapa','config'];
+const pqN=v=>v==null?'—':fmtNum(v,0);
+const pqP=v=>v==null?'n insuficiente':fmtNum(v,1)+'%';
+const pqDt=s=>s?s.split('-').reverse().join('/'):'';
+function pqLerEndereco(){const h=location.hash.slice(1);const [rota,qs]=h.split('?');const a=(rota||'').split('/')[1]||'';if(PQ_ABAS.includes(a))PQ.aba=a;
+  try{const u=new URLSearchParams(qs||'');if(u.get('p'))PQ.f.p=u.get('p');PQ.f.de=u.get('de')||'';PQ.f.ate=u.get('ate')||'';PQ.f.s=u.get('s')||'';if(u.has('c'))PQ.f.c=u.get('c')==='0'?0:1}catch(_){}}
+function pqQS(extra){const u=new URLSearchParams();u.set('preset',PQ.f.p==='personalizado'?'':PQ.f.p);if(PQ.f.p==='personalizado'){u.set('de',PQ.f.de);u.set('ate',PQ.f.ate)}if(PQ.f.s)u.set('sessao',PQ.f.s);Object.entries(extra||{}).forEach(([k,v])=>u.set(k,v));return u.toString()}
+function pqGravarEndereco(){const u=new URLSearchParams({p:PQ.f.p});if(PQ.f.p==='personalizado'){u.set('de',PQ.f.de);u.set('ate',PQ.f.ate)}if(PQ.f.s)u.set('s',PQ.f.s);if(!PQ.f.c)u.set('c','0');
+  const h='pesquisa/'+PQ.aba+'?'+u.toString();if(location.hash.slice(1)===h)return;try{history.replaceState({...(history.state||{}),camp:true,campRoute:'pesquisa/'+PQ.aba},'','#'+h)}catch(_){}
+  ['csv','xlsx','resp'].forEach(k=>{const a=document.getElementById('pq-'+k);if(a)a.href=a.href.split('?')[0]+'?'+pqQS()})}
+function pqMontarFiltros(){const $=id=>document.getElementById(id);$('pq-preset').value=PQ.f.p;$('pq-de').value=PQ.f.de;$('pq-ate').value=PQ.f.ate;$('pq-comp').checked=!!PQ.f.c;
+  const pers=PQ.f.p==='personalizado';$('pq-de-l').hidden=!pers;$('pq-ate-l').hidden=!pers;
+  document.querySelectorAll('[data-pq-aba]').forEach(b=>{const on=b.dataset.pqAba===PQ.aba;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false')});
+  document.querySelectorAll('[data-pq-parte]').forEach(p=>p.hidden=p.dataset.pqParte!==PQ.aba)}
+function carregarPesquisa(){pqLerEndereco();pqMontarFiltros();pqGravarEndereco();pqCarregarAba()}
+function pqCarregarAba(){if(PQ.aba==='resultados')pqResultados();else if(PQ.aba==='abertas')pqAbertas();else if(PQ.aba==='convites')pqConvites();else if(PQ.aba==='mapa')pqMapa();else pqConfig()}
+
+/* ---- gráficos (SVG, tokens de cor; o relatório impresso usa as mesmas funções com CSS próprio) ---- */
+function pqFig(id,titulo,sub,grafico,tabela,cls=''){return `<figure class="pq-fig ${cls}" data-pq-fig="${id}"><header><div><h3 id="pqf-${id}">${escHtml(titulo)}</h3>${sub?`<p>${sub}</p>`:''}</div><button type="button" class="btn" data-pq-tab="${id}" aria-pressed="false">Ver como tabela</button></header><div class="pq-g" role="img" aria-labelledby="pqf-${id}">${grafico}</div><div class="pq-t" hidden>${tabela}</div></figure>`}
+function pqBarraSVG(pct,cls='pq-val',titulo=''){const w=Math.max(0,Math.min(100,+pct||0));return `<svg class="pq-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="pq-trk" x="0" y="0" width="100" height="10"/>${w?`<rect class="${cls}" x="0" y="0" width="${w.toFixed(2)}" height="10">${titulo?`<title>${escHtml(titulo)}</title>`:''}</rect>`:''}</svg>`}
+function pqBarras(itens,o={}){if(!itens||!itens.length)return '<p class="help">Sem respostas nesta pergunta no período.</p>';
+  const max=o.max||100;return `<div class="pq-rows">${itens.map(i=>{const v=o.campo?i[o.campo]:i.pct;const txt=o.fmt?o.fmt(i):(v==null?'n insuf.':fmtNum(v,1)+'%');
+    return `<div class="pq-row"><span class="pq-lab" title="${escHtml(i.texto||i.rotulo)}">${escHtml(i.rotulo)}</span>${pqBarraSVG(v==null?0:100*v/max,'pq-val',`${i.rotulo}: ${txt}`)}<span class="pq-num">${txt} <small>(${pqN(o.nCampo?i[o.nCampo]:i.n)})</small></span></div>`}).join('')}</div>`}
+function pqTabela(cab,linhas){const num=cab.map((_,i)=>i>0&&linhas.length>0&&linhas.every(l=>l[i]==null||typeof l[i]==='number'||/^(—|n insuficiente|-?[\d.,]+%?)$/.test(String(l[i]))));
+  return `<table><thead><tr>${cab.map((c,i)=>`<th${num[i]?' class="n"':''}>${escHtml(c)}</th>`).join('')}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.map((c,i)=>`<td${num[i]?' class="n"':''}>${escHtml(c==null?'—':String(c))}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
+function pqEmpilhada(pcts,rotulos,titulo){let x=0;const segs=pcts.map((p,i)=>{const w=+p||0;const s=w>0?`<rect class="pq-s${i+1}" x="${x.toFixed(2)}" y="0" width="${Math.max(0,w-0.4).toFixed(2)}" height="10"><title>${escHtml(`${titulo} · ${rotulos[i]}: ${fmtNum(w,1)}%`)}</title></rect>`:'';x+=w;return s}).join('');
+  return `<svg class="pq-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">${segs}</svg>`}
+function pqLegenda(rotulos){return `<div class="pq-leg">${rotulos.map((r,i)=>`<span><i class="pq-s${i+1}"></i>${escHtml(r)}</span>`).join('')}</div>`}
+function pqLinha(pontos,campo,o={}){const W=640,H=200,L=40,R=44,T=12,B=28;const vs=pontos.map(p=>p[campo]);const ok=vs.filter(v=>v!=null);
+  if(!ok.length)return '<p class="help">Poucas respostas por período para traçar a linha (cada ponto precisa de pelo menos 5).</p>';
+  const lo=o.min,hi=o.max;const X=i=>L+(pontos.length<2?0:(W-L-R)*i/(pontos.length-1)),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+  let g='';(o.ticks||[]).forEach(t=>{g+=`<line class="grade" x1="${L}" x2="${W-R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text x="${L-6}" y="${(Y(t)+4).toFixed(1)}" text-anchor="end">${fmtNum(t,1)}</text>`});
+  const passo=Math.max(1,Math.ceil(pontos.length/8));pontos.forEach((p,i)=>{if(i%passo===0||i===pontos.length-1)g+=`<text x="${X(i).toFixed(1)}" y="${H-8}" text-anchor="middle">${escHtml(p.rotulo)}</text>`});
+  let d='',pen=false;pontos.forEach((p,i)=>{const v=p[campo];if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)+' ';pen=true});
+  let pts='',ult=-1;pontos.forEach((p,i)=>{const v=p[campo];if(v==null)return;ult=i;const tt=`${p.rotulo}: ${fmtNum(v,o.casas??1)} (n ${p.n})`;pts+=`<circle class="pt" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4"/><circle class="alvo" cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="11"><title>${escHtml(tt)}</title></circle>`});
+  const lu=ult>=0?`<text class="ult" x="${(X(ult)+8).toFixed(1)}" y="${(Y(vs[ult])+4).toFixed(1)}">${fmtNum(vs[ult],o.casas??1)}</text>`:'';
+  return `<svg class="pq-linha" viewBox="0 0 ${W} ${H}" aria-hidden="true"><line class="eixo" x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}"/>${g}<path class="serie" d="${d}"/>${pts}${lu}</svg>`}
+
+/* ---- números do topo ---- */
+function pqDelta(k,unid){const d=PQ.d;if(PQ.semDelta||!d||!d.deltas||!PQ.f.c)return '';const v=d.deltas[k];if(v==null)return `<span class="d">sem comparação (n insuficiente)</span>`;
+  const s=v>0?'▲':v<0?'▼':'=';return `<span class="d"><b>${s} ${fmtNum(Math.abs(v),k==='satisfacao_media'?2:1)}${unid}</b> em relação a ${pqDt(d.anterior.de)}–${pqDt(d.anterior.ate)}</span>`}
+function pqKpi(l,v,sub,base,delta){return `<div class="pq-kpi"><span class="l">${l}</span><span class="v">${v}</span>${sub?`<span class="b">${sub}</span>`:''}${delta||''}<span class="b">${base}</span></div>`}
+function pqKpis(a){const ins='<span class="ins">n insuficiente</span>';const npsV=a.nps.valor;
+  const nb=a.nps.n>=5?pqEmpilhada([a.nps.pct_detratores,a.nps.pct_neutros,a.nps.pct_promotores],['Detratores (0–6)','Neutros (7–8)','Promotores (9–10)'],'NPS'):'';
+  return `<div class="pq-kpis">
+  ${pqKpi('Respostas',pqN(a.n),'respostas válidas no período','sem testes nem resposta repetida do mesmo convite',pqDelta('n',''))}
+  ${pqKpi('Satisfação geral',a.satisfacao.media==null?ins:fmtNum(a.satisfacao.media,2)+'<small>de 5</small>',a.satisfacao.pct45==null?'':pqP(a.satisfacao.pct45)+' deram 4 ou 5','n '+pqN(a.satisfacao.n),pqDelta('satisfacao_media',''))}
+  ${pqKpi('NPS (recomendaria)',npsV==null?ins:fmtNum(npsV,0),nb+(a.nps.n>=5?`<span>${pqP(a.nps.pct_promotores)} promotores · ${pqP(a.nps.pct_neutros)} neutros · ${pqP(a.nps.pct_detratores)} detratores</span>`:''),'n '+pqN(a.nps.n),pqDelta('nps',' pontos'))}
+  ${pqKpi('Taxa de resposta',a.taxa_resposta&&a.taxa_resposta.pct!=null?pqP(a.taxa_resposta.pct):ins,a.taxa_resposta?`${pqN(a.taxa_resposta.respondidos)} de ${pqN(a.taxa_resposta.convites)} convites`:'','convites enviados no período',pqDelta('taxa_resposta',' p.p.'))}
+  ${pqKpi('Voltaria a uma atividade',a.voltaria.pct45==null?ins:pqP(a.voltaria.pct45),'deram 4 ou 5 (de 1 a 5)','n '+pqN(a.voltaria.n),pqDelta('voltaria',' p.p.'))}
+  ${pqKpi('Alguma dificuldade de acesso',a.dificuldade.pct==null?ins:pqP(a.dificuldade.pct),`${pqN(a.dificuldade.alguma)} pessoas`,'n '+pqN(a.dificuldade.n)+' (sem "Prefiro não responder")',pqDelta('dificuldade',' p.p.'))}
+  </div>`}
+
+/* ---- aba Resultados ---- */
+function pqVazio(d){return `<div class="pq-vazio"><h2>Ainda não há respostas da pesquisa</h2><p>As respostas chegam assim:</p><ol>
+  <li>Quem visita tem a entrada confirmada na portaria do site.</li><li>Duas horas depois, o painel pede ao site o convite por e-mail (Sender, modelo ${escHtml(d.situacao.template||'TR35')}), com o link do formulário. ${d.situacao.envio_ativo?'O envio está ligado.':'O envio está desligado (Configuração).'}</li>
+  <li>A pessoa responde no Tally; o site recebe a resposta (webhook com assinatura) e o painel busca a cada ${escHtml(String(15))} minutos, ou em Sincronizar agora.</li></ol>
+  <p class="help">Veja o passo a passo em docs/pesquisa-visita-tally.md. Nada de dado de exemplo aparece aqui: só respostas reais.</p></div>`}
+function pqRenderResultados(d){const a=d.atual,el=document.getElementById('pq-resultados');
+  if(!d.total_guardadas){el.innerHTML=pqVazio(d);return}
+  const sat=pqFig('sat','Satisfação geral ao longo do tempo',`Média de 1 a 5 por ${d.serie.escala==='mes'?'mês':'semana'}; pontos com menos de 5 respostas ficam de fora`,pqLinha(d.serie.pontos,'satisfacao',{min:1,max:5,ticks:[1,2,3,4,5],casas:2}),pqTabela(['Período','Respostas','Média'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.satisfacao==null?'n insuficiente':fmtNum(p.satisfacao,2)])));
+  const nps=pqFig('npst','NPS ao longo do tempo',`De −100 a 100 por ${d.serie.escala==='mes'?'mês':'semana'}`,pqLinha(d.serie.pontos,'nps',{min:-100,max:100,ticks:[-100,-50,0,50,100],casas:0}),pqTabela(['Período','Respostas','NPS'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.nps==null?'n insuficiente':fmtNum(p.nps,0)])));
+  const asp=pqFig('asp','Aspectos da visita','Média de 1 a 5; entre parênteses, quantos avaliaram. "Não se aplica" fica fora da média',pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})+`<p class="help">Não se aplica: ${a.aspectos.map(x=>`${escHtml(x.rotulo)} ${x.na}`).join(' · ')}</p>`,
+    pqTabela(['Aspecto','Média','% 4 e 5','Avaliaram','Não se aplica'],a.aspectos.map(x=>[x.texto,x.media==null?'n insuficiente':fmtNum(x.media,2),pqP(x.pct45),x.n,x.na])),'larga');
+  const RI=['Discordo totalmente','Discordo','Neutro','Concordo','Concordo totalmente'];
+  const imp=pqFig('imp','Impacto da visita','Distribuição das respostas (100% de quem avaliou); "Não sei avaliar" fica fora',a.impacto.map(x=>`<div class="pq-stk"><span class="pq-lab" title="${escHtml(x.texto)}">${escHtml(x.rotulo)}</span>${x.n>=5?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">n insuficiente</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')+pqLegenda(RI),
+    pqTabela(['Afirmação',...RI,'% concorda','n','Não sei avaliar'],a.impacto.map(x=>[x.texto,...x.dist,pqP(x.concorda),x.n,x.nao_sei])),'larga');
+  const dist=a.distribuicoes.map(dd=>pqFig('d-'+dd.chave,dd.titulo,`${dd.multipla?'Várias respostas por pessoa; % sobre quem respondeu':'% sobre quem respondeu'} · n ${pqN(dd.n)}${dd.prefiro_nao?` · ${dd.prefiro_nao} preferiram não responder`:''}`,pqBarras(dd.itens),pqTabela(['Resposta','%','Respostas'],dd.itens.map(i=>[i.rotulo,pqP(i.pct),i.n])))).join('');
+  const c13=a.canais.q13,c14=a.canais.q14;
+  const can=pqFig('canais','Como conheceu a CAMP × como soube da visita',`n ${pqN(c13.n)} e ${pqN(c14.n)}`,`<div class="pq-duas"><div><h4>Como conheceu a CAMP</h4>${pqBarras(c13.itens)}</div><div><h4>Como soube da visita</h4>${pqBarras(c14.itens)}</div></div>`,
+    pqTabela(['Canal','Conheceu a CAMP (%)','Soube da visita (%)'],[...new Set([...c13.itens,...c14.itens].map(i=>i.rotulo))].map(r=>[r,pqP((c13.itens.find(i=>i.rotulo===r)||{}).pct??null),pqP((c14.itens.find(i=>i.rotulo===r)||{}).pct??null)])),'larga');
+  const g=a.geografia;const geo=pqFig('geo','De onde vêm',`n ${pqN(g.n)} (quem informou o lugar)`,`<div class="pq-duas"><div><h4>Municípios</h4>${pqBarras(g.municipios)}</div><div><h4>Estados</h4>${pqBarras(g.ufs)}<h4>Países</h4>${pqBarras(g.paises)}</div></div>`,
+    pqTabela(['Lugar','%','Respostas'],[...g.municipios.map(i=>['Município: '+i.rotulo,pqP(i.pct),i.n]),...g.ufs.map(i=>['Estado: '+i.rotulo,pqP(i.pct),i.n]),...g.paises.map(i=>['País: '+i.rotulo,pqP(i.pct),i.n])]),'larga');
+  const dif=pqFig('dif','Dificuldades por tipo',`% sobre quem respondeu (n ${pqN(a.dificuldade.n)}); uma pessoa pode marcar mais de uma`,pqBarras(a.dificuldade.tipos),pqTabela(['Tipo','%','Respostas'],a.dificuldade.tipos.map(i=>[i.rotulo,pqP(i.pct),i.n])));
+  el.innerHTML=pqKpis(a)+`<div class="pq-grade">${sat}${nps}${asp}${imp}${can}</div><h2 class="hoje-h">Perfil de quem respondeu</h2><div class="pq-grade tres">${dist}${dif}</div><div class="pq-grade">${geo}</div><p class="help">${escHtml(d.nota_metodo)}</p>`}
+async function pqResultados(){const el=document.getElementById('pq-resultados');if(!el)return;const seq=PQ.seq=(PQ.seq||0)+1;
+  try{const d=await API('/api/pesquisa?'+pqQS({comparar:PQ.f.c?1:0}));if(seq!==PQ.seq)return;PQ.d=d;pqSituacao(d.situacao);
+    const s=document.getElementById('pq-sessao');const v0=PQ.f.s;s.innerHTML='<option value="">Todas as sessões</option>'+d.sessoes.map(x=>`<option value="${escHtml(x)}">${escHtml(pqSessaoTxt(x))}</option>`).join('');s.value=v0;
+    document.getElementById('pq-per').textContent=`${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)} · ${pqN(d.atual.n)} respostas`;pqRenderResultados(d)}
+  catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar a pesquisa: ${escHtml(e.message)}</p>`}}
+function pqSessaoTxt(s){const m=/^(\w+)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(s||'');return m?`${m[4]}/${m[3]}/${m[2]} ${m[5]}:${m[6]}`:s}
+function pqSituacao(s){const el=document.getElementById('pq-sit');if(!el||!s)return;const p=[];
+  p.push(s.ultima_busca?`Última busca no site: ${s.ultima_busca.slice(8,10)}/${s.ultima_busca.slice(5,7)} ${s.ultima_busca.slice(11,16)} (UTC).`:'Ainda não buscou as respostas no site.');
+  if(s.sem_rota)p.push(`O site ainda não recebe a pesquisa: avise quem cuida do site (plugin da CAMP ${s.versao_site} ou mais novo).`);
+  if(s.ultimo_erro)p.push('Última busca com problema: '+s.ultimo_erro);
+  p.push(s.envio_ativo?'Envio dos convites: ligado.':'Envio dos convites: desligado.');
+  if(s.problema)p.push('Convites parados: '+(s.problema_texto||s.problema)+'.');el.textContent=p.join(' ')}
+
+/* ---- aba Respostas abertas ---- */
+async function pqAbertas(){const el=document.getElementById('pq-abertas');if(!el)return;
+  if(!el.dataset.montado){el.dataset.montado='1';el.innerHTML=`<div class="panel"><div class="filterbar"><input type="search" id="pq-ab-q" placeholder="buscar nas respostas" aria-label="Buscar nas respostas"><select id="pq-ab-nota" class="btn" aria-label="Nota de recomendação"><option value="">Todas as notas</option><option value="detrator">Só detratores (0 a 6)</option><option value="neutro">Só neutros (7 e 8)</option><option value="promotor">Só promotores (9 e 10)</option></select><select id="pq-ab-tema" class="btn" aria-label="Tema"><option value="">Todos os temas</option></select><span class="help" id="pq-ab-cnt"></span></div></div><p class="help">Os temas são marcados pela equipe, à mão. O relatório não usa classificação automática.</p><div class="pq-ab" id="pq-ab-lista"></div>`;
+    let t;el.querySelector('#pq-ab-q').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{PQ.ab.q=e.target.value;pqAbertas()},250)});
+    el.querySelector('#pq-ab-nota').addEventListener('change',e=>{PQ.ab.nota=e.target.value;pqAbertas()});el.querySelector('#pq-ab-tema').addEventListener('change',e=>{PQ.ab.tema=e.target.value;pqAbertas()});
+    el.addEventListener('click',pqAbClique);el.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('[data-pq-novo-tema]')){e.preventDefault();pqTemaAdd(e.target)}})}
+  const seq=PQ.seqAb=(PQ.seqAb||0)+1;
+  try{const d=await API('/api/pesquisa/abertas?'+pqQS({q:PQ.ab.q,nota:PQ.ab.nota,tema:PQ.ab.tema}));if(seq!==PQ.seqAb)return;const st=el.querySelector('#pq-ab-tema');const v0=PQ.ab.tema;st.innerHTML='<option value="">Todos os temas</option>'+d.temas.map(x=>`<option>${escHtml(x)}</option>`).join('');st.value=v0;
+    el.querySelector('#pq-ab-cnt').textContent=`${pqN(d.total)} respostas com texto`;
+    el.querySelector('#pq-ab-lista').innerHTML=d.itens.length?d.itens.map(pqCard).join(''):'<p class="help">Nenhuma resposta aberta com estes filtros.</p>'}
+  catch(e){if(e.status!==401&&e.status!==428)el.querySelector('#pq-ab-lista').innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
+function pqCard(r){const nota=r.nota?`<span class="pq-nota-${r.nota}">recomendaria ${r.nps} (${r.nota})</span>`:'';
+  return `<article class="pq-card" data-pq-id="${+r.id}" data-pq-temas="${escHtml(JSON.stringify(r.temas))}"><div class="meta"><span>${escHtml(r.quando)}</span>${r.sessao?`<span>sessão ${escHtml(pqSessaoTxt(r.sessao))}</span>`:''}${nota}${r.satisfacao?`<span>satisfação ${r.satisfacao} de 5</span>`:''}</div>
+  ${r.textos.map(t=>`<blockquote><small>${escHtml(t.campo)}</small>${escHtml(t.texto)}</blockquote>`).join('')}
+  <div class="temas">${r.temas.map(t=>`<span class="tag pq-tema">${escHtml(t)}<button type="button" data-pq-tirar-tema="${escHtml(t)}" aria-label="Tirar o tema ${escHtml(t)}">✕</button></span>`).join('')}<input type="text" class="btn" data-pq-novo-tema maxlength="40" placeholder="Adicionar tema (Enter)" aria-label="Adicionar tema"></div></article>`}
+async function pqTemasSalvar(card,temas){try{const r=await API(`/api/pesquisa/respostas/${+card.dataset.pqId}/temas`,{method:'PUT',body:JSON.stringify({temas})});card.dataset.pqTemas=JSON.stringify(r.temas);
+  card.querySelector('.temas').outerHTML=pqCard({id:card.dataset.pqId,temas:r.temas,textos:[],quando:''}).match(/<div class="temas">[\s\S]*<\/div><\/article>$/)[0].replace(/<\/article>$/,'');toast('Temas salvos.')}catch(e){toast(e.message)}}
+function pqTemaAdd(inp){const card=inp.closest('.pq-card');const t=inp.value.trim();if(!t)return;const ts=JSON.parse(card.dataset.pqTemas||'[]');if(!ts.includes(t))ts.push(t);pqTemasSalvar(card,ts)}
+function pqAbClique(e){const b=e.target.closest('[data-pq-tirar-tema]');if(!b)return;const card=b.closest('.pq-card');pqTemasSalvar(card,JSON.parse(card.dataset.pqTemas||'[]').filter(x=>x!==b.dataset.pqTirarTema))}
+
+/* ---- aba Convites ---- */
+async function pqConvites(){const el=document.getElementById('pq-convites');if(!el)return;
+  try{const d=await API('/api/pesquisa/convites');const of=d.oferta||{};
+    const ofTxt=of.ativa?`<div class="pq-oferta"><b>Assunto:</b> ${escHtml(of.assunto)}<br><b>Primeira linha:</b> ${escHtml(of.texto)}</div>`:`<p class="pq-oferta">Sem campanha de voucher ativa: o convite sai sem oferta de desconto ({{desconto}} e {{validade_voucher}} vazios). Não use no modelo um texto que prometa desconto enquanto não houver campanha.</p>`;
+    const base={entrada:'entrada na portaria',sessao:'fim da sessão (sem a hora da entrada)'};
+    el.innerHTML=`<p class="help">Regra: só quem teve a entrada confirmada na portaria, 2 horas depois da entrada (sem a hora da entrada: fim da sessão + 2 horas). Ingresso sem entrada nunca recebe. Um convite por ingresso e no máximo um lembrete. ${d.envio_ativo?'<b>Envio ligado.</b>':'<b>Envio desligado</b>: a lista abaixo é só simulação.'}</p>${ofTxt}
+    <div class="pq-grade"><figure class="pq-fig"><header><div><h3>Receberiam agora (${d.receberiam.length})</h3><p>Simulação: nada é enviado por esta lista</p></div></header>${d.receberiam.length?pqTabela(['Sessão','Nome','E-mail','A partir de (UTC)','Conta a partir da'],d.receberiam.map(x=>[pqSessaoTxt(x.sessao),x.nome,x.email,x.quando.slice(0,16),base[x.base]||x.base])):'<p class="help">Ninguém agora.</p>'}</figure>
+    <figure class="pq-fig"><header><div><h3>Lembretes a sair (${d.lembretes.length})</h3><p>Quem recebeu o convite e ainda não respondeu</p></div></header>${d.lembretes.length?pqTabela(['Sessão','Nome','E-mail'],d.lembretes.map(x=>[pqSessaoTxt(x.sessao),x.nome,x.email])):'<p class="help">Nenhum.</p>'}</figure>
+    <figure class="pq-fig larga" id="pq-retro"><header><div><h3>Visitas anteriores</h3><p>Visitas de antes da pesquisa: só ingressos com entrada confirmada na portaria, sessões dos últimos dias (Configuração), nunca quem já foi convidado. O convite sai agora (sem as 2 horas), em lotes pequenos, e o lembrete depois, como os outros.</p></div><button type="button" class="btn" id="pq-retro-sim">Simular envio para visitas anteriores</button></header><div id="pq-retro-res"></div></figure>
+    <figure class="pq-fig larga"><header><div><h3>Últimos convites</h3></div></header>${d.ultimos.length?pqTabela(['Sessão','Enviado (UTC)','Lembrete','Situação','Respondeu'],d.ultimos.map(x=>[pqSessaoTxt(x.sessao)+(x.retroativo?' (visita anterior)':''),(x.enviado_em||'').slice(0,16),(x.lembrete_em||'').slice(0,16)||'—',x.situacao==='enviado'?'Enviado':x.situacao==='sem_email'?'Sem e-mail':'Com problema',x.respondido?'Sim':'Não'])):'<p class="help">Nenhum convite enviado ainda.</p>'}</figure></div>`;pqSituacao(d.situacao);el.querySelector('#pq-retro-sim').onclick=pqRetroSimular}
+  catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar os convites: ${escHtml(e.message)}</p>`}}
+
+async function pqRetroSimular(){const out=document.getElementById('pq-retro-res');try{const r=await API('/api/pesquisa/retroativo',{method:'POST',body:JSON.stringify({enviar:false})});
+  const of=r.oferta&&r.oferta.ativa?`<p class="pq-oferta"><b>Assunto:</b> ${escHtml(r.oferta.assunto)}<br><b>Primeira linha:</b> ${escHtml(r.oferta.texto)}</p>`:'<p class="help">Sem campanha de voucher ativa: o convite sai sem oferta de desconto.</p>';
+  out.innerHTML=`<p class="help">Simulação, nada foi enviado. Sessões dos últimos ${r.dias} dias: ${r.sessoes.length}; destinatários: <b>${r.total}</b>${r.ja_enviados?` · já enviados antes: ${r.ja_enviados}`:''}${r.pendente?' · há um envio em andamento':''}.</p>${of}
+  ${r.sessoes.length?pqTabela(['Sessão','Data','Destinatários','E-mails'],r.sessoes.map(x=>[pqSessaoTxt(x.sessao),pqDt(x.data)+' '+x.hora,x.n,x.emails.join(', ')]))+`<div class="filterbar"><button type="button" class="btn pri" id="pq-retro-env">Enviar ${r.total} convites agora</button></div>`:'<p class="help">Ninguém a convidar.</p>'}`;
+  const b=out.querySelector('#pq-retro-env');if(b)b.onclick=async()=>{if(!await confirmar({titulo:'Enviar para visitas anteriores?',texto:`${r.total} convites (modelo TR35) saem pelo site, em lotes pequenos para não sobrecarregar o site. O lembrete (TR36) vai depois para quem não responder.`,botao:'Enviar'}))return;
+    try{const x=await API('/api/pesquisa/retroativo',{method:'POST',body:JSON.stringify({enviar:true})});toast(`${x.na_fila} convites na fila: o envio começou.`);pqConvites()}catch(e){toast(e.message)}}}catch(e){toast(e.message)}}
+
+/* ---- aba Correspondência ---- */
+async function pqMapa(){const el=document.getElementById('pq-mapa');if(!el)return;
+  try{const d=await API('/api/pesquisa/mapa');const ops=d.perguntas.map(p=>`<option value="${escHtml(p.chave)}">${escHtml(p.chave)} · ${escHtml(p.rotulo.slice(0,70))}</option>`).join('')+'<option value="-">Ignorar este campo</option>';
+    el.innerHTML=`<p class="help">Cada campo que chega do Tally é ligado a uma pergunta da pesquisa: pela chave do Tally (aprendida na primeira resposta), pelo texto exato da pergunta ou, nas tabelas de notas, pelo texto da linha. Formulário: ${escHtml(d.formulario.form_id||'')} (${escHtml(d.formulario.status||'')}).</p>
+    <figure class="pq-fig"><header><div><h3>Campos sem correspondência (${d.sem_correspondencia.length})</h3><p>Campos que chegaram e não entram nas contas. Escolha a pergunta certa e salve.</p></div></header>${d.sem_correspondencia.length?`<table><thead><tr><th>Campo no Tally</th><th>Exemplo</th><th>Vezes</th><th>Pergunta</th><th></th></tr></thead><tbody>${d.sem_correspondencia.map(x=>`<tr data-pq-key="${escHtml(x.key)}" data-pq-rot="${escHtml(x.rotulo)}" data-pq-linha="${x.tipo==='MATRIX_ROW'?1:0}"><td>${escHtml(x.rotulo)}<br><small class="help">${escHtml(x.key)}</small></td><td>${escHtml(x.exemplo)}</td><td class="n">${x.vezes}</td><td><select class="btn" aria-label="Pergunta">${ops}</select></td><td><button type="button" class="btn" data-pq-mapa-salvar>Salvar</button></td></tr>`).join('')}</tbody></table>`:'<p class="help">Todos os campos recebidos têm correspondência.</p>'}</figure>
+    <figure class="pq-fig"><header><div><h3>Correspondências gravadas (${d.editado.length})</h3><p>Aprendidas pelas respostas ou corrigidas pela equipe</p></div></header>${d.editado.length?pqTabela(['Origem','Pergunta','Por'],d.editado.map(x=>[x.origem,x.chave,x.por])):'<p class="help">Nenhuma ainda.</p>'}</figure>`;
+    el.onclick=async e=>{const b=e.target.closest('[data-pq-mapa-salvar]');if(!b)return;const tr=b.closest('tr');const linha=tr.dataset.pqLinha==='1';const rot=tr.dataset.pqRot;
+      const corpo=linha?{rotulo:rot.split(' · ').slice(1).join(' · '),linha:true,chave:tr.querySelector('select').value}:(tr.dataset.pqKey?{key:tr.dataset.pqKey,chave:tr.querySelector('select').value}:{rotulo:rot,chave:tr.querySelector('select').value});
+      try{await API('/api/pesquisa/mapa',{method:'PUT',body:JSON.stringify(corpo)});toast('Correspondência salva.');pqMapa()}catch(err){toast(err.message)}}}
+  catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
+
+/* ---- aba Configuração ---- */
+async function pqConfig(){const el=document.getElementById('pq-config');if(!el)return;
+  try{const d=await API('/api/pesquisa/config');const c=d.config,s=d.site;const f=(k,rot,ajuda,tipo='number')=>`<label class="field">${rot}<input class="btn" id="pq-c-${k}" type="${tipo}" value="${escHtml(String(c[k]??''))}"><small class="help">${ajuda}</small></label>`;
+    const site=!s?'O painel ainda não tem a senha do site.':s.sem_rota?`O site ainda não recebe a pesquisa: avise quem cuida do site (plugin da CAMP ${escHtml(d.situacao.versao_site)} ou mais novo).`:s.erro?'Não consegui falar com o site agora.':
+      `Segredo de assinatura no site: <b>${s.segredo_configurado?'configurado':'falta'}</b> · Endereço do webhook para o Tally: <code>${escHtml(s.webhook_url)}</code> · Modelo ${escHtml(d.situacao.template)} (convite): <b>${s.template_configurado?'com ID':'sem ID'}</b> · Modelo ${escHtml(d.situacao.template_lembrete)} (lembrete): <b>${s.lembrete_configurado?'com ID':'sem ID'}</b>${!s.template_configurado?' — sem o ID, nenhum convite sai (E-mails → Modelos do Sender).':''}`;
+    el.innerHTML=`<p class="help">${site}</p><div class="panel"><div class="pq-cfg">
+    <label class="field"><span><input type="checkbox" id="pq-c-envio_ativo"${c.envio_ativo?' checked':''}> Mandar os convites</span><small class="help">Desligado por padrão. Ligado, o painel pede ao site um convite por pessoa que entrou, a cada busca.</small></label>
+    ${f('atraso_min','Minutos depois da entrada','Padrão 120 (2 horas depois da entrada confirmada na portaria).')}${f('lembrete_dias','Dias para o lembrete','Padrão 3. 0 = sem lembrete. Um lembrete só.')}
+    ${f('janela_dias','Não convidar visitas com mais de (dias)','Evita convidar visitas antigas ao ligar o envio.')}${f('duracao_min','Duração da visita (minutos)','Só quando falta a hora da entrada.')}${f('prazo_resposta_dias','Prazo para responder (dias)','Vai no e-mail como {{prazo_resposta}}. 0 = sem prazo.')}
+    ${f('retroativo_dias','Visitas anteriores: últimos (dias)','Alcance de Enviar para visitas anteriores. Padrão 30.')}${f('tally_url','Endereço do formulário','https://tally.so/r/…; o painel acrescenta ?sessao=&convite= (nunca e-mail nem nome).','url')}${f('aviso_privacidade_url','Aviso de privacidade','Citado no formulário e no relatório.','url')}${f('retencao_meses','Guardar respostas por (meses)','Padrão 24. A limpeza simula antes.')}
+    <label class="field">Segredo de assinatura do Tally<input class="btn" id="pq-c-segredo" type="password" autocomplete="new-password" placeholder="cole aqui para gravar no site"><small class="help">Vai direto ao site; o painel não guarda nem mostra. Vazio = não muda.</small></label>
+    </div><div class="filterbar"><button type="button" class="btn pri" id="pq-c-salvar">Salvar</button><button type="button" class="btn" id="pq-c-limpar">Simular limpeza das respostas antigas</button><span class="help" id="pq-c-limpeza"></span></div></div>`;
+    el.querySelector('#pq-c-salvar').onclick=async()=>{const corpo={envio_ativo:el.querySelector('#pq-c-envio_ativo').checked};['atraso_min','lembrete_dias','janela_dias','duracao_min','prazo_resposta_dias','retencao_meses','retroativo_dias'].forEach(k=>corpo[k]=+el.querySelector('#pq-c-'+k).value);
+      ['tally_url','aviso_privacidade_url'].forEach(k=>corpo[k]=el.querySelector('#pq-c-'+k).value.trim());const sg=el.querySelector('#pq-c-segredo').value.trim();if(sg)corpo.segredo=sg;
+      if(corpo.envio_ativo&&!c.envio_ativo&&!await confirmar({titulo:'Ligar o envio dos convites?',texto:'O painel vai pedir ao site um e-mail para cada pessoa com entrada confirmada na portaria, 2 horas depois da entrada. Confira antes a lista em Convites.',botao:'Ligar o envio'}))return;
+      try{await API('/api/pesquisa/config',{method:'PUT',body:JSON.stringify(corpo)});toast('Configuração salva.');pqConfig()}catch(e){toast(e.message)}};
+    el.querySelector('#pq-c-limpar').onclick=async()=>{try{const r=await API('/api/pesquisa/limpar',{method:'POST',body:JSON.stringify({aplicar:false})});const out=el.querySelector('#pq-c-limpeza');
+      out.innerHTML=`Respostas de antes de ${pqDt(r.corte)} (${r.meses} meses): ${r.respostas}; convites: ${r.convites}.${r.respostas||r.convites?' <button type="button" class="btn perigo-txt" id="pq-c-apagar">Apagar estas respostas</button>':''}`;
+      const ap=out.querySelector('#pq-c-apagar');if(ap)ap.onclick=async()=>{if(!await confirmar({titulo:'Apagar respostas antigas?',texto:`${r.respostas} respostas e ${r.convites} convites anteriores a ${pqDt(r.corte)} saem do painel. Não dá para desfazer.`,botao:'Apagar',perigo:true}))return;
+        try{const x=await API('/api/pesquisa/limpar',{method:'POST',body:JSON.stringify({aplicar:true})});toast(`${x.respostas} respostas apagadas.`);out.textContent=''}catch(e){toast(e.message)}}}catch(e){toast(e.message)}}}
+  catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar a configuração: ${escHtml(e.message)}</p>`}}
+
+/* ---- relatório para impressão (A4) ---- */
+const PQ_REL_CSS=`@page{size:A4;margin:16mm 14mm}body{font:11pt/1.45 "IBM Plex Sans",system-ui,sans-serif;color:#1B2430;margin:0;background:#fff}h1{font-size:18pt;margin:0}h2{font-size:12.5pt;margin:18px 0 8px;border-bottom:1px solid #D3D7DB;padding-bottom:4px;break-after:avoid}
+.topo{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #1B2430;padding-bottom:8px;margin-bottom:12px}.topo small{color:#4C5866}.camp{font-weight:700;letter-spacing:.08em}
+.pq-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pq-kpi{border:1px solid #D3D7DB;border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;break-inside:avoid}.pq-kpi .l{font-size:9pt;color:#4C5866;font-weight:600}.pq-kpi .v{font:600 17pt "IBM Plex Mono",monospace}.pq-kpi .v small{font-size:9pt;color:#5C6774}.pq-kpi .b,.pq-kpi .d{font-size:8.5pt;color:#5C6774}.pq-kpi .ins{font-size:10pt;color:#5C6774}
+.pq-rows{display:grid;gap:4px}.pq-row,.pq-stk{display:grid;grid-template-columns:42% 1fr 80px;gap:8px;align-items:center;font-size:9.5pt;break-inside:avoid}.pq-num{text-align:right;font-family:"IBM Plex Mono",monospace}.pq-num small{color:#5C6774}.pq-bar{width:100%;height:10px;display:block}.pq-stk .pq-bar{height:13px}
+.pq-trk{fill:#EEF0F2}.pq-val{fill:#1E4B8F}.pq-s1{fill:#B22E2E}.pq-s2{fill:#E39A92}.pq-s3{fill:#C3C8CE}.pq-s4{fill:#8FB0DE}.pq-s5{fill:#1E4B8F}.pq-leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:8.5pt;color:#4C5866;margin-top:6px}.pq-leg i{display:inline-block;width:9px;height:9px;margin-right:4px}
+.pq-leg i.pq-s1{background:#B22E2E}.pq-leg i.pq-s2{background:#E39A92}.pq-leg i.pq-s3{background:#C3C8CE}.pq-leg i.pq-s4{background:#8FB0DE}.pq-leg i.pq-s5{background:#1E4B8F}
+.pq-linha{width:100%;height:auto}.pq-linha .eixo{stroke:#AEB6BF}.pq-linha .grade{stroke:#E6E8EA}.pq-linha text{fill:#5C6774;font-size:11px}.pq-linha .serie{fill:none;stroke:#1E4B8F;stroke-width:2}.pq-linha .pt{fill:#1E4B8F;stroke:#fff;stroke-width:2}.pq-linha .alvo{fill:transparent}.pq-linha .ult{fill:#1B2430;font-weight:600}
+.duas{display:grid;grid-template-columns:1fr 1fr;gap:16px}.duas h3{font-size:10pt;margin:0 0 6px;color:#4C5866}blockquote{margin:0 0 8px;padding-left:10px;border-left:2px solid #AEB6BF;font-size:10pt;break-inside:avoid}blockquote small{display:block;color:#5C6774;font-size:8.5pt}
+.metodo{font-size:9pt;color:#4C5866;border-top:1px solid #D3D7DB;padding-top:8px;margin-top:16px}.help{font-size:9pt;color:#5C6774}.secao{break-inside:avoid}`;
+function pqRelatorioHTML(d){const a=d.atual;const RI=['Discordo totalmente','Discordo','Neutro','Concordo','Concordo totalmente'];
+  const ses=d.sessao?` · sessão ${escHtml(pqSessaoTxt(d.sessao))}`:'';const dd=k=>a.distribuicoes.find(x=>x.chave===k)||{itens:[],n:0,titulo:''};
+  const bloco=(t,x)=>`<div><h3>${escHtml(t)} <span class="help">n ${pqN(x.n)}</span></h3>${pqBarras(x.itens.slice(0,6))}</div>`;
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Pesquisa de público · Residência João Marino · ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}</title><style>${PQ_REL_CSS}</style></head><body>
+  <div class="topo"><div><div class="camp">CAMP</div><h1>Pesquisa de público e satisfação</h1><small>Visitação à Residência João Marino</small></div><div><small>Período: ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}${ses}<br>n = ${pqN(a.n)} respostas válidas · gerado em ${new Date().toLocaleDateString('pt-BR')}</small></div></div>
+  ${a.n<5?'<p><b>n insuficiente:</b> com menos de 5 respostas no período, o relatório não mostra percentuais.</p>':''}
+  ${(()=>{PQ.semDelta=true;try{return pqKpis(a)}finally{PQ.semDelta=false}})()}
+  <div class="secao"><h2>Satisfação geral ao longo do tempo</h2>${pqLinha(d.serie.pontos,'satisfacao',{min:1,max:5,ticks:[1,2,3,4,5],casas:2})}</div>
+  <div class="secao"><h2>Aspectos da visita (média de 1 a 5)</h2>${pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})}</div>
+  <div class="secao"><h2>Impacto da visita</h2>${a.impacto.map(x=>`<div class="pq-stk"><span>${escHtml(x.rotulo)}</span>${x.n>=5?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">n insuficiente</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')}${pqLegenda(RI)}</div>
+  <div class="secao"><h2>Perfil de quem respondeu</h2><div class="duas">${bloco('Faixa etária',dd('q6'))}${bloco('Relação com a arquitetura e o patrimônio',dd('q10'))}${bloco('Como soube da visita',a.canais.q14)}${bloco('Principal motivação',dd('q15'))}</div></div>
+  <div class="secao"><h2>De onde vêm</h2><div class="duas"><div><h3>Municípios</h3>${pqBarras(a.geografia.municipios.slice(0,6))}</div><div><h3>Estados</h3>${pqBarras(a.geografia.ufs.slice(0,6))}</div></div></div>
+  ${d.trechos.length?`<div class="secao"><h2>O que as pessoas disseram</h2>${d.trechos.map(t=>`<blockquote><small>${escHtml(t.campo)}</small>${escHtml(t.texto)}</blockquote>`).join('')}<p class="help">Trechos sem nome, e-mail ou telefone.</p></div>`:''}
+  <div class="metodo"><b>Método e limites.</b> ${escHtml(d.nota_metodo)}</div></body></html>`}
+async function pqGerarRelatorio(){const w=window.open('','_blank');if(!w){toast('O navegador bloqueou a janela do relatório: permita janelas deste painel.');return}
+  w.document.write('<p style="font-family:sans-serif">Montando o relatório…</p>');
+  try{const d=PQ.d&&PQ.aba==='resultados'?PQ.d:await API('/api/pesquisa?'+pqQS({comparar:0}));w.document.open();w.document.write(pqRelatorioHTML(d));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(_){}},400)}
+  catch(e){w.close();toast(e.message)}}
+
+/* ---- eventos da tela ---- */
+(function pqEventos(){const on=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn)};
+  on('pq-preset','change',e=>{PQ.f.p=e.target.value;if(PQ.f.p==='personalizado'&&!PQ.f.de&&PQ.d){PQ.f.de=PQ.d.periodo.de;PQ.f.ate=PQ.d.periodo.ate}pqMontarFiltros();pqGravarEndereco();pqCarregarAba()});
+  on('pq-de','change',e=>{PQ.f.de=e.target.value;if(PQ.f.de&&PQ.f.ate){pqGravarEndereco();pqCarregarAba()}});on('pq-ate','change',e=>{PQ.f.ate=e.target.value;if(PQ.f.de&&PQ.f.ate){pqGravarEndereco();pqCarregarAba()}});
+  on('pq-sessao','change',e=>{PQ.f.s=e.target.value;pqGravarEndereco();pqCarregarAba()});on('pq-comp','change',e=>{PQ.f.c=e.target.checked?1:0;pqGravarEndereco();pqCarregarAba()});
+  on('pq-abas','click',e=>{const b=e.target.closest('[data-pq-aba]');if(!b)return;PQ.aba=b.dataset.pqAba;pqMontarFiltros();pqGravarEndereco();pqCarregarAba()});
+  on('pq-resultados','click',e=>{const b=e.target.closest('[data-pq-tab]');if(!b)return;const fig=b.closest('.pq-fig');const tab=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',tab?'true':'false');b.textContent=tab?'Ver como gráfico':'Ver como tabela';fig.querySelector('.pq-g').hidden=tab;fig.querySelector('.pq-t').hidden=!tab});
+  on('pq-sinc','click',async()=>{try{const r=await API('/api/pesquisa/sincronizar',{method:'POST'});toast(r.sem_rota?'O site ainda não recebe a pesquisa: avise quem cuida do site.':r.erro?('Busca com problema: '+r.erro):`Busca feita: ${r.novos} respostas novas.`);pqCarregarAba()}catch(e){toast(e.message)}});
+  on('pq-rel','click',pqGerarRelatorio)})();
+
 async function carregarPatrocinios(){const tb=document.getElementById('pat-lista');if(!tb)return;const p=new URLSearchParams();if(PAT.etapa)p.set('etapa',PAT.etapa);if(PAT.q)p.set('q',PAT.q);
   try{const d=await API('/api/patrocinios?'+p);PAT.d=d;const n=d.numeros||{};
   document.getElementById('pat-kpis').innerHTML=[[fmtN(n.propostas||0),'propostas','recebidas pelo site'],[fmtN(n.abertas||0),'pedem ação','até o contrato assinado'],[fmtN(n.aguardando_pagamento||0),'aguardando pagamento','link aberto no Mercado Pago'],[patBRL(n.recebido),'recebido',`${qtd(n.pagos||0,'empresa pagando','empresas pagando')}`+(n.mensais?` · ${fmtN(n.mensais)} em 12 meses`:'')]].map(([v,l,x])=>`<div class="hoje-kpi"><div class="v">${escHtml(String(v))}</div><div class="l">${escHtml(l)}</div><div class="help">${escHtml(x)}</div></div>`).join('');

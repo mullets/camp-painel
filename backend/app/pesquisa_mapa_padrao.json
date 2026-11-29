@@ -1,0 +1,341 @@
+{
+ "form_id": "jePYea",
+ "workspace_id": "mDPXb5",
+ "status": "DRAFT",
+ "edit_url": "https://tally.so/forms/jePYea/edit",
+ "public_url": "https://tally.so/r/jePYea",
+ "observacao": "uuid/groupUuid são os ids dos blocos no Tally (preservados após criação). O webhook do Tally manda cada campo com 'key' (ex.: question_xxx) e 'label'; como o formulário está em rascunho, a lista de perguntas da API (/forms/jePYea/questions) ainda vem vazia — confirmar as chaves question_* depois de publicar e, enquanto isso, casar pelo label exato abaixo. Matriz (q2, q18): o webhook manda a pergunta da matriz com cada linha; casar a linha pelo texto.",
+ "campos": {
+  "sessao": {
+   "tipo": "HIDDEN_FIELD",
+   "label": "sessao",
+   "groupUuid": "59b0ec8c-ee01-4024-89aa-ffd4b703be5e",
+   "uuid": "8be2c938-3986-4737-ac83-9ed40de6673f"
+  },
+  "convite": {
+   "tipo": "HIDDEN_FIELD",
+   "label": "convite",
+   "groupUuid": "59b0ec8c-ee01-4024-89aa-ffd4b703be5e",
+   "uuid": "851c272e-f06b-4f2a-91f2-54e8c94787f2"
+  },
+  "q1": {
+   "tipo": "LINEAR_SCALE",
+   "label": "1. Qual é seu nível de satisfação geral com a visita?",
+   "groupUuid": "d53841a4-a665-4d27-9291-945570ebbaf1",
+   "uuid": "34686567-a79e-442b-81be-b3907d5683aa",
+   "escala": [
+    1,
+    5
+   ]
+  },
+  "q2_recepcao": {
+   "tipo": "MATRIX_ROW",
+   "label": "Recepção e atendimento da equipe",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "2a07cf33-883e-4345-9adc-8b9f56685f57"
+  },
+  "q2_informacoes": {
+   "tipo": "MATRIX_ROW",
+   "label": "Clareza e qualidade das informações apresentadas",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "0ebc2ace-3211-449f-b2a0-a4ff46c91ff7"
+  },
+  "q2_mediacao": {
+   "tipo": "MATRIX_ROW",
+   "label": "Conhecimento e condução da equipe de mediação",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "1d60f423-7e25-4a7f-a90c-617746296c24"
+  },
+  "q2_organizacao": {
+   "tipo": "MATRIX_ROW",
+   "label": "Organização e duração da visita",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "74c5484b-c05f-44af-9704-ae46fdf1cbf3"
+  },
+  "q2_agendamento": {
+   "tipo": "MATRIX_ROW",
+   "label": "Facilidade de agendamento e compra do ingresso",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "2992d702-7ffe-406d-9e6c-509d304aa784"
+  },
+  "q2_acesso": {
+   "tipo": "MATRIX_ROW",
+   "label": "Conforto e condições de acesso",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "dd58ed27-c2b0-4f82-854d-8877fcc9d959"
+  },
+  "q2_valor": {
+   "tipo": "MATRIX_ROW",
+   "label": "Relação entre o valor do ingresso e a experiência oferecida",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "20688f28-1847-43e0-9b5f-8684acdd74d9"
+  },
+  "q3": {
+   "tipo": "LINEAR_SCALE",
+   "label": "3. De 0 a 10, qual a probabilidade de você recomendar esta visita a um amigo ou familiar?",
+   "groupUuid": "29c313a0-0af2-4669-94f0-cbeaae7225a2",
+   "uuid": "d25a8b83-04b0-4c14-9f76-82bfee02f774",
+   "escala": [
+    0,
+    10
+   ]
+  },
+  "q4": {
+   "tipo": "TEXTAREA",
+   "label": "4. O que mais chamou sua atenção durante a visita?",
+   "groupUuid": "9b2527be-4346-4cb7-9d43-912f8eb191dc",
+   "uuid": "83863fe8-787b-40ca-a0f5-72a9d72c7d7c"
+  },
+  "q5": {
+   "tipo": "CHECKBOXES",
+   "label": "5. Você encontrou alguma dificuldade de acesso ou participação?",
+   "groupUuid": "9e94a2ba-038b-4865-9282-c06bca12bde4",
+   "opcoes": {
+    "Não": "248480ca-64b0-48da-b1af-277f4ca1f863",
+    "Sim, relacionada à mobilidade ou acessibilidade física": "09f68e8e-86ba-4fcd-bf6d-a7ca4e03c460",
+    "Sim, relacionada à comunicação ou compreensão das informações": "d44c34b5-7c0b-4932-bb63-83a12c2d4f4a",
+    "Sim, relacionada ao agendamento, deslocamento ou localização": "adf33e7e-e0fb-4bb9-9d96-a6b0ccbbb571",
+    "Outra dificuldade": "9f7655cc-eca0-434e-9aa7-172d18794164",
+    "Prefiro não responder": "a383c2a9-be29-4461-a481-988590ec3e45"
+   }
+  },
+  "q5_detalhe": {
+   "tipo": "TEXTAREA",
+   "label": "Se houve dificuldade, conte o que aconteceu (opcional).",
+   "groupUuid": "9c291914-c3c7-456d-a5de-828ce4ba9b04",
+   "uuid": "6de7cf3e-1cce-4b1c-a3d9-22babb4e775a"
+  },
+  "q6": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "6. Qual é sua faixa etária?",
+   "groupUuid": "b394e280-cd93-4504-9823-6f6142f56385",
+   "opcoes": {
+    "Até 17 anos": "437bb5f1-85a2-4769-9f82-91637a013e86",
+    "18 a 24 anos": "d6c68c09-5660-499d-bebb-f496c84fcc1d",
+    "25 a 34 anos": "4bad7a48-4924-4965-9d62-df8d64cb5893",
+    "35 a 44 anos": "f60215ad-bbde-49ed-8c18-ffbadf0ce716",
+    "45 a 54 anos": "aa1faf68-ad77-46e1-b443-66b1f0d2cdce",
+    "55 a 64 anos": "f06813e4-48bd-4c57-9e2e-202e2f8cd1d2",
+    "65 anos ou mais": "8641c71e-cd8a-4f00-a15a-6ddcaeaf3c18",
+    "Prefiro não responder": "31a332f7-1abc-4cfd-8616-f77a9d9e1505"
+   }
+  },
+  "q7_municipio": {
+   "tipo": "INPUT_TEXT",
+   "label": "Município",
+   "groupUuid": "0820964d-d6d1-4958-9e0b-632227f52dd9",
+   "uuid": "516558c1-7296-453d-8727-ee1b3eb61773"
+  },
+  "q7_estado": {
+   "tipo": "INPUT_TEXT",
+   "label": "Estado",
+   "groupUuid": "e24ea846-43a9-4685-ac20-0bb16baf414c",
+   "uuid": "cb71c206-4fee-4411-a1b0-37649b41957c"
+  },
+  "q7_pais": {
+   "tipo": "INPUT_TEXT",
+   "label": "País",
+   "groupUuid": "4d662d4e-380d-41a5-b654-6dc97ae87fcd",
+   "uuid": "60f7ec17-6bb1-42a9-b2c1-dd6d5f15a8a5"
+  },
+  "q8": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "8. Qual é seu nível de escolaridade?",
+   "groupUuid": "026e7313-ba5a-4342-8e8e-8628f2048642",
+   "opcoes": {
+    "Ensino fundamental": "fcfcd6d9-3bcf-4970-9444-b46d8c23866d",
+    "Ensino médio": "2bf9d45a-f62c-42b9-b888-39b5370f2332",
+    "Ensino técnico": "9c5f4ac6-dbc5-4e85-ae39-5aba48dffce1",
+    "Ensino superior em andamento": "a6fa24b3-06e2-4562-8256-90e13c432a96",
+    "Ensino superior concluído": "266f1bb0-c625-4b2e-971f-cbf8572e4fde",
+    "Pós-graduação em andamento ou concluída": "5aac15da-df0f-452a-90ac-89c64927224d",
+    "Outro": "928bc089-7e79-413d-9a71-848d629f4808",
+    "Prefiro não responder": "c02aaf21-b9f5-4ce9-9b5f-51941e8d67bb"
+   }
+  },
+  "q9": {
+   "tipo": "INPUT_TEXT",
+   "label": "9. Qual é sua área de atuação profissional ou de estudo?",
+   "groupUuid": "c70e02eb-27da-41ec-8c28-2a7bc6e3b659",
+   "uuid": "91e9bd9f-a884-4816-be13-84466ae936f3"
+  },
+  "q10": {
+   "tipo": "CHECKBOXES",
+   "label": "10. Qual é sua relação com a arquitetura e o patrimônio cultural?",
+   "groupUuid": "6c345f3a-d8d5-4c74-abfa-28356b2ece0f",
+   "opcoes": {
+    "Profissional de arquitetura ou urbanismo": "993e61c6-e121-4b85-a78c-4fbedc4c9b5c",
+    "Estudante de arquitetura ou urbanismo": "bd2bd9d7-3ff1-4653-b45a-a14d75e6eb73",
+    "Pesquisador(a) ou docente": "19713e01-ec08-403c-97a5-5840851e9659",
+    "Profissional ou estudante de outra área relacionada à cultura, design, arte ou patrimônio": "42dc0c0d-6da0-4c9c-b663-a437a432d602",
+    "Entusiasta de arquitetura e patrimônio": "6c3db013-4d43-4634-9ab6-3468dbcdbe58",
+    "Visitante sem vínculo profissional ou acadêmico com a área": "7042969b-cea7-48e6-9e68-237ebe462ce7",
+    "Outra": "3b664512-8154-431f-b845-8c4a12ca6fc4",
+    "Prefiro não responder": "d539b2a0-fc9f-4661-9580-aa0b7d79578a"
+   }
+  },
+  "q11": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "11. Com que frequência você participa de visitas culturais, exposições ou atividades relacionadas ao patrimônio?",
+   "groupUuid": "d2263f68-db18-474e-8e7a-2bc073d88e62",
+   "opcoes": {
+    "Esta foi minha primeira experiência desse tipo": "c517b020-05b6-4100-b7e7-3b701b7849a2",
+    "Raramente (até uma vez por ano)": "297601c1-beac-482b-9c51-17669b46eb8f",
+    "Algumas vezes por ano": "99c1cf7b-152f-4a1e-a462-d786ef950733",
+    "Pelo menos uma vez por mês": "f26c2043-1943-483e-869d-94198ac65e01",
+    "Prefiro não responder": "8624deb7-8029-4367-bf01-f0d82e4448e2"
+   }
+  },
+  "q12": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "12. Esta foi sua primeira atividade com a CAMP?",
+   "groupUuid": "fa147050-ce0e-4be3-9686-3d5732150a5e",
+   "opcoes": {
+    "Sim": "402d0fc3-5658-4b4f-ae38-8e3d3de044a1",
+    "Não": "82feb928-f5e2-4cc2-b284-92c0d1f91cdb",
+    "Não sei": "08743721-b876-4682-8c17-3a0c95ce99ab"
+   }
+  },
+  "q13": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "13. Como você conheceu a CAMP?",
+   "groupUuid": "27033e0a-5ad9-4651-ae05-9215f1b3e309",
+   "opcoes": {
+    "Instagram ou outras redes sociais": "1b16f29d-fe9a-4a27-a079-3ecf7f78837f",
+    "Site da CAMP": "fc46d480-e913-4092-9cb8-3df643d52446",
+    "Pesquisa na internet": "9f0f0902-e66a-403e-ae41-21841713add5",
+    "Indicação de amigos, familiares ou colegas": "c2c3d9ca-45db-4d72-b133-1537d0ba4bab",
+    "Universidade ou instituição de ensino": "035dfbe3-5f1d-4b84-b9ba-f05de27bd865",
+    "Imprensa ou publicação especializada": "32bee7ec-0fc6-4a69-ba82-19038389cbf2",
+    "Evento ou instituição parceira": "5c2dc18f-a076-44a7-b51c-0c469c03b844",
+    "Ainda não conhecia a CAMP antes desta visita": "8c22fe1a-f473-449a-8d63-958c46c31a8a",
+    "Outro": "d3af3642-16ee-4ec3-a167-b65de712ebed"
+   }
+  },
+  "q14": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "14. Como soube especificamente da visita à Residência João Marino?",
+   "groupUuid": "971a5730-d3cc-413f-9c7d-04d57bbfc4c8",
+   "opcoes": {
+    "Instagram ou outras redes sociais": "fbe7fbd1-5adb-444c-9a0d-f3ec1c95c0eb",
+    "Site da CAMP": "5c71f5fb-3cb4-4cb4-bc5c-63ec2ba8f162",
+    "Pesquisa na internet": "733d053e-6270-4713-bfe6-b9bf2ec01a88",
+    "Indicação de amigos, familiares ou colegas": "e525c21a-eb6e-4e97-8ff6-7204d56d85aa",
+    "Universidade ou instituição de ensino": "bed77e0d-e9e9-49a7-a4d8-34d92c40c4e3",
+    "Imprensa ou publicação especializada": "b273b275-7c30-456c-94b6-93e337ac5a54",
+    "Evento ou instituição parceira": "044be889-2789-4024-88ff-f68113b32548",
+    "Site da Residência João Marino": "e2decbee-8fcc-4c50-a7d9-878887e22fa0",
+    "Outro": "42137aa6-176a-4685-bc80-f4ecf9185d88"
+   }
+  },
+  "q15": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "15. Qual foi sua principal motivação para realizar a visita?",
+   "groupUuid": "cf13cc35-d3d9-4e40-b9ea-31c38f34b34d",
+   "opcoes": {
+    "Conhecer a residência e sua arquitetura": "37e4d44d-ed09-47c0-b3ad-7ca08f8829ff",
+    "Aprender sobre arquitetura moderna paulista": "7b018aa2-2710-49a4-a3e8-5d41d842d4af",
+    "Interesse por patrimônio e preservação": "8987ad01-bccb-4426-be34-5b81464cb08a",
+    "Estudo, pesquisa ou atividade profissional": "cf22ef90-ffce-44b4-98ba-ea62eb460e3c",
+    "Lazer ou turismo cultural": "3cbca8af-f890-48eb-a3c5-46b4bcc4d336",
+    "Indicação de alguém": "cac4d0ba-4981-480b-a2fe-7a7c62854708",
+    "Outra": "5726bd79-db53-4288-b6a9-8d1f5760915c"
+   }
+  },
+  "q16": {
+   "tipo": "CHECKBOXES",
+   "label": "16. Quais atividades da CAMP despertam seu interesse?",
+   "groupUuid": "5a402c21-50fa-431c-91bf-2e14f4d8605e",
+   "opcoes": {
+    "Visitas a residências e edifícios históricos": "6b2ae00f-0f53-40ed-91d3-a250da2c4eb7",
+    "Exposições": "0f84c9da-8dc1-411f-979c-a9c747b948d1",
+    "Cursos, oficinas e palestras": "09836a95-13a0-4e75-a817-de4fd7b1bf82",
+    "Pesquisa e consulta a acervos de arquitetura": "34591f6a-9ead-4594-b98c-e61a6aa06743",
+    "Livros e publicações": "b8ad7ddd-df47-4562-8bab-d06b431511ea",
+    "Atividades educativas": "b8cddd31-f242-4202-ac9b-cb6ccd1b9780",
+    "Programa Amigos da CAMP": "3e52b036-b632-4374-8aa2-dfb56e28cf18",
+    "Nenhuma no momento": "1f91baa5-dbd7-4344-b230-3870e7b2de60",
+    "Outras": "ae15a361-84cd-46f6-a737-b64fecfd040b"
+   }
+  },
+  "q17": {
+   "tipo": "CHECKBOXES",
+   "label": "17. Por quais canais você prefere acompanhar as atividades da CAMP?",
+   "groupUuid": "bd2b3cc8-3262-4d39-9605-cf1f5b97ae87",
+   "opcoes": {
+    "Instagram": "4be36c10-dc1c-4607-bdbe-cd9f7aac5310",
+    "E-mail/newsletter": "254c4aec-de08-451a-8c87-38bc520fcc68",
+    "WhatsApp": "0e99d2c2-b785-469b-b672-688752f06b59",
+    "Site institucional": "2a1e9edc-4b20-43a9-8455-ea3c3719f682",
+    "Outros": "fd314546-e455-49d0-aa75-ee916cfb6e3f",
+    "Não tenho interesse no momento": "53100420-fbe3-416c-aa0e-260a839662d4"
+   }
+  },
+  "q18_conhecimento": {
+   "tipo": "MATRIX_ROW",
+   "label": "A visita ampliou meu conhecimento sobre a arquitetura moderna paulista.",
+   "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
+   "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
+   "uuid": "a5dbb262-2e71-497f-aee4-99fee0f9934f"
+  },
+  "q18_preservacao": {
+   "tipo": "MATRIX_ROW",
+   "label": "A visita me ajudou a compreender a importância da preservação do patrimônio arquitetônico.",
+   "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
+   "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
+   "uuid": "793a6e6b-7394-4256-8dcb-00b497370dba"
+  },
+  "q18_interesse": {
+   "tipo": "MATRIX_ROW",
+   "label": "A experiência despertou meu interesse em conhecer outras obras de arquitetura.",
+   "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
+   "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
+   "uuid": "56e795a8-6414-49f2-8355-1843c9e87f6a"
+  },
+  "q18_instituicoes": {
+   "tipo": "MATRIX_ROW",
+   "label": "Passei a compreender melhor o papel das instituições culturais na preservação da memória da arquitetura.",
+   "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
+   "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
+   "uuid": "7e418662-1a2b-40ac-b63c-1891454a0ccc"
+  },
+  "q19": {
+   "tipo": "LINEAR_SCALE",
+   "label": "19. Qual é a probabilidade de participar de outra atividade da CAMP?",
+   "groupUuid": "152c2484-5e09-4daa-b1ea-4b42dcec0c01",
+   "uuid": "7f2100cc-075c-41bc-9409-befbbc78de57",
+   "escala": [
+    1,
+    5
+   ]
+  },
+  "q20": {
+   "tipo": "TEXTAREA",
+   "label": "20. O que poderíamos melhorar ou oferecer em futuras visitas?",
+   "groupUuid": "73072b7d-0e15-4c18-88a3-6151055fc210",
+   "uuid": "2e625697-b447-4c63-878a-c8f8dcb46d40"
+  },
+  "q21": {
+   "tipo": "MULTIPLE_CHOICE",
+   "label": "21. Você gostaria de receber novidades e convites da CAMP por e-mail?",
+   "groupUuid": "8306d3bb-58f1-4033-8001-eb9168ae8bfd",
+   "opcoes": {
+    "Sim, autorizo o envio de comunicações institucionais da CAMP e entendo que posso cancelar essa autorização a qualquer momento.": "2fade96a-1312-4cb8-ac7d-9f60268de35c",
+    "Não": "319c2a84-dd7b-41fb-9606-925eff1b0437"
+   }
+  },
+  "q21_email": {
+   "tipo": "INPUT_EMAIL",
+   "label": "Seu e-mail",
+   "groupUuid": "7097257f-78e4-4d5c-b901-7e009c06a731",
+   "uuid": "9a01d156-9aac-4628-8f1d-2eb25328ca0b"
+  }
+ }
+}

@@ -79,6 +79,8 @@ from .ingressos import router as rotas_ingressos   # CAMP-INGRESSOS 19/11/2026: 
 app.include_router(rotas_ingressos)
 from .cobrancas import router as rotas_cobrancas   # CAMP-COB 19/11/2026: cobranças avulsas pelo Mercado Pago (contrato 1.19)
 app.include_router(rotas_cobrancas)
+from .pesquisa import router as rotas_pesquisa   # CAMP-PESQUISA 29/11/2026: pesquisa de público da visita (Tally → site → painel, contrato 1.40)
+app.include_router(rotas_pesquisa)
 from .doacoes_acervo import router as rotas_doacoes_acervo   # CAMP-DOA-ACERVO 20/11/2026: intenções de doação de acervo do site (contrato 1.20)
 app.include_router(rotas_doacoes_acervo)
 from .patrocinios import router as rotas_patrocinios   # CAMP-PAT-EMPRESA 23/11/2026: patrocínio de empresas pelo site (contrato 1.31)
@@ -262,6 +264,11 @@ async def _coleta_pedidos_site_periodica() -> None:
             try:                # CAMP-COB: situação das cobranças avulsas (contrato 1.19), no ritmo próprio (cobrancas.coleta_min; nunca levanta)
                 from . import cobrancas
                 await asyncio.to_thread(cobrancas.rodada)
+            except Exception:  # noqa: BLE001
+                pass
+            try:                # CAMP-PESQUISA: respostas da pesquisa de público e convites (contrato 1.40; pesquisa.coleta_min; envio desligado por padrão; nunca levanta)
+                from . import pesquisa
+                await asyncio.to_thread(pesquisa.rodada)
             except Exception:  # noqa: BLE001
                 pass
             try:                # CAMP-DOA-ACERVO: intenções de doação de acervo (contrato 1.20), no ritmo próprio (doacoes_acervo.coleta_min; nunca levanta)
