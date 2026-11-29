@@ -368,6 +368,11 @@ async def _resumo_diario_periodico() -> None:
                                           enviados=rp.get("enviados"), erro=rp.get("erro"))
                     except Exception as e2:  # noqa: BLE001
                         log_registrar(logging.WARNING, "projetos_camp_email_falhou", str(e2)[:200])
+                    try:   # CAMP-PESQUISA: resumo diário e alertas de nota baixa da pesquisa de público (desligado sem destinatários)
+                        from .pesquisa import avisos_periodicos
+                        avisos_periodicos(c2)
+                    except Exception as e3:  # noqa: BLE001
+                        log_registrar(logging.WARNING, "pesquisa_avisos_falhou", type(e3).__name__)
                 finally:
                     c2.close()
             await asyncio.to_thread(_rodar)

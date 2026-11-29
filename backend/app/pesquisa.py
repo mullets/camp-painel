@@ -345,6 +345,7 @@ def coletar(con=None, wp=None) -> dict:
     fechar = con is None
     con = con or connect()
     out = {"lidos": 0, "novos": 0, "sem_rota": False, "erro": None}
+    novas: list[int] = []
     try:
         wp = wp or _wp()
         params = {}
@@ -367,7 +368,11 @@ def coletar(con=None, wp=None) -> dict:
             if isinstance(x, dict):
                 out["lidos"] += 1
                 try:
-                    out["novos"] += _gravar(con, x, mapa)
+                    if _gravar(con, x, mapa):
+                        out["novos"] += 1
+                        r_id = con.execute("SELECT id FROM pesquisa_resposta WHERE resposta_id=? AND teste=0 AND duplicada=0", (_txt(x.get("resposta_id"), 80),)).fetchone()
+                        if r_id:
+                            novas.append(r_id[0])
                 except Exception as e:  # noqa: BLE001  (uma resposta estranha não trava as outras)
                     out["ignoradas"] = out.get("ignoradas", 0) + 1
                     registrar(logging.WARNING, "pesquisa_coleta", "Resposta da pesquisa ignorada", erro=type(e).__name__)
@@ -379,6 +384,7 @@ def coletar(con=None, wp=None) -> dict:
         _estado_set(con, "sem_rota", "")
         _estado_set(con, "ultimo_erro", "")
         con.commit()
+        out["alerta"] = {k: v for k, v in alertar(con, novas).items() if k not in ("titulo", "corpo")}   # nota baixa: alerta logo (agrupa o que chegou nesta busca; 1 e-mail a cada 15 min)
     except Exception as e:  # noqa: BLE001
         out["erro"] = str(e)[:200]
         try:
@@ -1088,7 +1094,10 @@ CFG_CHAVES = {"envio_ativo": ("pesquisa.envio_ativo", "bool"), "atraso_min": ("p
               "janela_dias": ("pesquisa.janela_dias", "int"), "duracao_min": ("pesquisa.duracao_min", "int"), "tally_url": ("pesquisa.tally_url", "url"),
               "retencao_meses": ("pesquisa.retencao_meses", "int"), "aviso_privacidade_url": ("pesquisa.aviso_privacidade_url", "url"), "coleta_min": ("pesquisa.coleta_min", "int"),
               "prazo_resposta_dias": ("pesquisa.prazo_resposta_dias", "int"),
-              "retroativo_dias": ("pesquisa.retroativo_dias", "int")}
+              "retroativo_dias": ("pesquisa.retroativo_dias", "int"),
+              "avisos_para": ("pesquisa.avisos_para", "emails"), "resumo_hora": ("pesquisa.resumo_hora", "int"), "alertas": ("pesquisa.alertas", "bool"),
+              "alerta_nps_max": ("pesquisa.alerta_nps_max", "int"), "alerta_satisf_max": ("pesquisa.alerta_satisf_max", "int"),
+              "resumo_sem_respostas": ("pesquisa.resumo_sem_respostas", "bool")}
 
 
 def _cfg_tudo(con) -> dict:
@@ -1103,7 +1112,7 @@ def _cfg_tudo(con) -> dict:
 def ver_config(u: dict = Depends(auth.exige("admin"))) -> dict:
     con = connect()
     try:
-        out = {"config": _cfg_tudo(con), "situacao": _situacao(con), "site": None}
+        out = {"config": _cfg_tudo(con), "situacao": _situacao(con), "avisos": _avisos_situacao(con), "site": None}
         if _tem_site(con):
             try:
                 r = _wp().h.get(ROTA_CONFIG)
@@ -1132,10 +1141,17 @@ class Config(BaseModel):
     coleta_min: int | None = None
     prazo_resposta_dias: int | None = None
     retroativo_dias: int | None = None
+    avisos_para: str | None = None
+    resumo_hora: int | None = None
+    alertas: bool | None = None
+    alerta_nps_max: int | None = None
+    alerta_satisf_max: int | None = None
+    resumo_sem_respostas: bool | None = None
     segredo: str | None = None          # vai direto ao site; o painel não guarda nem registra
 
 
-LIMITES = {"atraso_min": (0, 7 * 24 * 60), "lembrete_dias": (0, 30), "janela_dias": (1, 60), "duracao_min": (0, 600), "retencao_meses": (1, 120), "coleta_min": (0, 1440), "prazo_resposta_dias": (0, 60), "retroativo_dias": (1, 366)}
+LIMITES = {"atraso_min": (0, 7 * 24 * 60), "lembrete_dias": (0, 30), "janela_dias": (1, 60), "duracao_min": (0, 600), "retencao_meses": (1, 120), "coleta_min": (0, 1440), "prazo_resposta_dias": (0, 60), "retroativo_dias": (1, 366),
+           "resumo_hora": (0, 23), "alerta_nps_max": (0, 10), "alerta_satisf_max": (1, 5)}
 
 
 @router.put("/config")
@@ -1153,6 +1169,13 @@ def salvar_config(corpo: Config, u: dict = Depends(auth.exige("admin"))) -> dict
                 v = str(int(v))
             elif t == "bool":
                 v = "1" if v else "0"
+            elif t == "emails":
+                from . import email_envio
+                lista = [e for e in RE_DESTINO.split(str(v)) if e]
+                ruins = [e for e in lista if not email_envio.ENDERECO.match(e)]
+                if ruins:
+                    raise HTTPException(400, f"Quem recebe os avisos: endereço inválido ({ruins[0][:60]})")
+                v = ", ".join(dict.fromkeys(lista))
             else:
                 v = str(v).strip()
                 p = urlsplit(v)
@@ -1379,3 +1402,268 @@ def respostas_csv(preset: str = "trimestre", de: str = "", ate: str = "", sessao
                     ", ".join(r["temas"])])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="pesquisa-respostas-{d1}-{d2}.csv"'})
+
+
+# ---------------------------------------------------------------- avisos por e-mail (resumo diário e alerta de nota baixa)
+# Desligado enquanto pesquisa.avisos_para estiver vazio. Usa o SMTP do painel (email_envio), como o resumo dos Projetos da CAMP.
+# LGPD: nos avisos e no registro, nunca e-mail, nome, telefone nem o token do convite de quem respondeu; textos abertos passam por limpar_pii.
+ALERTA_INTERVALO_MIN = 15
+RE_DESTINO = re.compile(r"[,;\s]+")
+
+
+def _mandar(smtp: dict, para: str, titulo: str, corpo: str) -> None:
+    from . import email_envio
+    email_envio.enviar(smtp, para, titulo, corpo)
+
+
+def avisos_estado(con) -> dict:
+    from . import email_envio
+    para = [e for e in RE_DESTINO.split(_cfg(con, "pesquisa.avisos_para", "")) if e and email_envio.ENDERECO.match(e)]
+    return {"para": para, "hora": max(0, min(23, _cfg_int(con, "pesquisa.resumo_hora", 8))), "alertas": _cfg(con, "pesquisa.alertas", "1") == "1",
+            "nps_max": _cfg_int(con, "pesquisa.alerta_nps_max", 6), "satisf_max": _cfg_int(con, "pesquisa.alerta_satisf_max", 2),
+            "sem_respostas": _cfg(con, "pesquisa.resumo_sem_respostas", "0") == "1"}
+
+
+def _dificuldade(v: dict) -> bool:
+    q5 = v.get("q5")
+    vs = q5 if isinstance(q5, list) else ([q5] if q5 else [])
+    return any(_norm(x) not in ("nao", "prefiro nao responder") for x in vs)
+
+
+def nota_baixa(v: dict, est: dict) -> list[str]:
+    """Motivos do alerta (vazio = sem alerta): recomendação até o limiar, satisfação até o limiar, dificuldade de acesso com detalhe."""
+    m = []
+    if isinstance(v.get("q3"), int) and v["q3"] <= est["nps_max"]:
+        m.append(f"recomendação {v['q3']} de 10")
+    if isinstance(v.get("q1"), int) and v["q1"] <= est["satisf_max"]:
+        m.append(f"satisfação {v['q1']} de 5")
+    if _dificuldade(v) and str(v.get("q5_detalhe") or "").strip():
+        m.append("relatou dificuldade de acesso")
+    return m
+
+
+def _por_ids(con, ids: list) -> list[dict]:
+    if not ids:
+        return []
+    mapa = _mapa_editado(con)
+    out = []
+    q = f"SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND id IN ({','.join('?' * len(ids))}) ORDER BY respondida_em, id"
+    for r in con.execute(q, [int(i) for i in ids]):
+        v, _ = normalizar(json.loads(r["campos"] or "[]"), mapa)
+        local = (_dt(r["respondida_em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO)
+        out.append({"id": r["id"], "dia": local.date(), "quando": local.strftime("%d/%m/%Y %H:%M"), "v": v})
+    return out
+
+
+def _num(x, casas: int = 1) -> str:
+    return "—" if x is None else (f"{x:.{casas}f}".replace(".", ",") if casas else str(int(round(x))))
+
+
+def _abertas_txt(v: dict) -> list[str]:
+    out = []
+    for ch in ("q4", "q20", "q5_detalhe"):
+        t = " ".join(str(v.get(ch) or "").split())
+        if t:
+            out.append(f"  {ABERTAS[ch]}: “{limpar_pii(t)[:500]}”")
+    return out
+
+
+def _link(con, dia: date | None = None, aba: str = "resultados") -> str:
+    base = _cfg(con, "painel.url", "https://painel.camp.arq.br").rstrip("/")
+    if dia:
+        return f"{base}/#pesquisa/{aba}?p=personalizado&de={dia.isoformat()}&ate={dia.isoformat()}"
+    return f"{base}/#pesquisa/{aba}"
+
+
+def texto_resumo(con, rs: list, est: dict, agora: datetime) -> tuple[str, str]:
+    """Assunto e corpo do resumo diário. Médias e NPS do dia saem mesmo com poucas respostas (só referência); os 30 dias seguem n ≥ 5."""
+    n = len(rs)
+    q1 = [r["v"]["q1"] for r in rs if isinstance(r["v"].get("q1"), int)]
+    q3 = [r["v"]["q3"] for r in rs if isinstance(r["v"].get("q3"), int)]
+    sat = sum(q1) / len(q1) if q1 else None
+    nps_dia = (100.0 * sum(1 for x in q3 if x >= 9) / len(q3) - 100.0 * sum(1 for x in q3 if x <= 6) / len(q3)) if q3 else None
+    hoje = agora.date()
+    d30 = hoje - timedelta(days=29)
+    nps30 = calcular(_respostas(con, d30.isoformat(), hoje.isoformat()))["nps"]
+    conv, resp = _taxa(con, d30.isoformat(), hoje.isoformat())
+    baixas = [r for r in rs if nota_baixa(r["v"], est)]
+    pouco = " (poucas respostas: só referência)" if 0 < n < N_MIN else ""
+    titulo = f"Pesquisa de público: {n} resposta{'s' if n != 1 else ''} nova{'s' if n != 1 else ''} · {hoje.strftime('%d/%m/%Y')}" if n else \
+        f"Pesquisa de público: sem respostas novas · {hoje.strftime('%d/%m/%Y')}"
+    linhas = [f"Resumo da pesquisa de público (visita à Residência João Marino) — {hoje.strftime('%d/%m/%Y')}", ""]
+    if not n:
+        linhas += ["Sem respostas novas desde o último resumo.", ""]
+    else:
+        linhas += [f"Respostas novas desde o último resumo: {n}",
+                   f"Satisfação média (1 a 5): {_num(sat)}{f' (n = {len(q1)})' if q1 else ''}{pouco}",
+                   f"NPS das respostas novas: {_num(nps_dia, 0)}{f' (n = {len(q3)})' if q3 else ''}{pouco}"]
+    linhas.append(f"NPS dos últimos 30 dias: {_num(nps30['valor'], 0) if nps30['valor'] is not None else 'n insuficiente'} (n = {nps30['n']})")
+    linhas.append(f"Taxa de resposta (convites dos últimos 30 dias): {_num(100.0 * resp / conv) + '%' if conv else '—'} ({resp} de {conv})")
+    if n:
+        linhas.append(f"Notas baixas (recomendação até {est['nps_max']}, satisfação até {est['satisf_max']} ou dificuldade de acesso): {len(baixas)}")
+        abertas_ = [(r, _abertas_txt(r["v"])) for r in rs]
+        abertas_ = [(r, t) for r, t in abertas_ if t]
+        if abertas_:
+            linhas += ["", "Respostas abertas (sem dados pessoais):"]
+            for r, t in abertas_[:30]:
+                cat = _cat_nps(r["v"].get("q3"))
+                linhas.append(f"- Resposta {r['id']} · {r['quando']}{f' · {cat}' if cat else ''}")
+                linhas += t
+            if len(abertas_) > 30:
+                linhas.append(f"(mais {len(abertas_) - 30} na tela)")
+    linhas += ["", f"Ver na tela Pesquisa de público: {_link(con)}", "",
+               "Este aviso não traz e-mail, nome nem telefone de quem respondeu. Para parar: Pesquisa de público → Configuração → Quem recebe os avisos."]
+    return titulo, "\n".join(linhas)
+
+
+def _registrar_envio(con, tipo: str, dia: str | None, est: dict, n: int, ids: list, erros: list) -> None:
+    con.execute("INSERT INTO pesquisa_aviso_envio (tipo, dia, destinatarios, ok, erro, n, respostas) VALUES (?,?,?,?,?,?,?)",
+                (tipo, dia, len(est["para"]), 0 if erros else 1, "; ".join(erros)[:300] or None, n, json.dumps([int(i) for i in ids])))
+
+
+def _enviar_todos(con, est: dict, titulo: str, corpo: str, enviar=None) -> list[str]:
+    from . import email_envio
+    smtp = email_envio.configuracao(con)
+    if not email_envio.configurado(smtp):
+        return ["SMTP não configurado (Configurações → E-mail e avisos)"]
+    erros = []
+    for para in est["para"]:
+        try:
+            (enviar or _mandar)(smtp, para, titulo, corpo)
+        except Exception as e:  # noqa: BLE001
+            erros.append(f"{type(e).__name__}: {str(e)[:120]}")
+    return erros
+
+
+def resumo_email(con, agora: datetime | None = None, enviar=None, forcar: bool = False) -> dict:
+    """Resumo diário: uma vez por dia, a partir de pesquisa.resumo_hora (São Paulo), com as respostas válidas novas desde o último resumo.
+    Sem destinatários: não faz nada. Sem respostas novas: não manda (salvo pesquisa.resumo_sem_respostas). forcar=True (Enviar um teste agora):
+    manda já, não conta como o resumo do dia e não avança a marca."""
+    agora = agora or datetime.now(FUSO).replace(tzinfo=None)
+    est = avisos_estado(con)
+    if not est["para"]:
+        return {"enviado": False, "motivo": "sem destinatários"}
+    dia = agora.strftime("%Y-%m-%d")
+    if not forcar:
+        if agora.hour < est["hora"]:
+            return {"enviado": False, "motivo": f"antes das {est['hora']}h"}
+        if con.execute("SELECT 1 FROM pesquisa_aviso_envio WHERE tipo='resumo' AND dia=?", (dia,)).fetchone():
+            return {"enviado": False, "motivo": "já enviado hoje"}
+    marca = _estado(con, "resumo_ate_id")
+    if marca.isdigit():
+        ids = [r[0] for r in con.execute("SELECT id FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND id > ?", (int(marca),))]
+    else:   # primeiro resumo: só as últimas 24 h (não despeja o histórico)
+        desde = _fmt(_agora() - timedelta(days=1))
+        ids = [r[0] for r in con.execute("SELECT id FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND respondida_em >= ?", (desde,))]
+    rs = _por_ids(con, ids)
+    topo = con.execute("SELECT COALESCE(MAX(id), 0) FROM pesquisa_resposta").fetchone()[0]
+    if not rs and not est["sem_respostas"] and not forcar:
+        # nada a mandar: o dia conta como feito (não reconfere a cada 5 min) e a marca avança
+        _registrar_envio(con, "resumo", dia, {"para": []}, 0, [], [])
+        _estado_set(con, "resumo_ate_id", str(topo))
+        con.commit()
+        return {"enviado": False, "motivo": "sem respostas novas"}
+    titulo, corpo = texto_resumo(con, rs, est, agora)
+    if forcar:
+        titulo = "[teste] " + titulo
+    erros = _enviar_todos(con, est, titulo, corpo, enviar)
+    _registrar_envio(con, "teste" if forcar else "resumo", None if forcar else dia, est, len(rs), [r["id"] for r in rs], erros)
+    if not forcar and not erros:
+        _estado_set(con, "resumo_ate_id", str(topo))
+    con.commit()
+    registrar(logging.INFO if not erros else logging.WARNING, "pesquisa_resumo",
+              "Resumo da pesquisa enviado" if not erros else "Resumo da pesquisa não saiu", respostas=len(rs), destinatarios=len(est["para"]), erro=("; ".join(erros))[:160] or None)
+    return {"enviado": not erros, "n": len(rs), "enviados": len(est["para"]) if not erros else 0, "erro": "; ".join(erros) or None, "titulo": titulo, "corpo": corpo}
+
+
+def texto_alerta(con, rs: list, est: dict) -> tuple[str, str]:
+    n = len(rs)
+    titulo = f"Pesquisa de público: {n} resposta{'s' if n != 1 else ''} com nota baixa" if n > 1 else "Pesquisa de público: resposta com nota baixa"
+    linhas = [f"{'Chegaram respostas' if n > 1 else 'Chegou uma resposta'} da pesquisa de público com nota baixa "
+              f"(recomendação até {est['nps_max']}, satisfação até {est['satisf_max']} ou dificuldade de acesso com detalhe).", ""]
+    for r in rs:
+        v = r["v"]
+        linhas.append(f"- Resposta {r['id']} · {r['quando']} · {', '.join(nota_baixa(v, est))}")
+        linhas.append(f"  Satisfação geral: {v['q1'] if isinstance(v.get('q1'), int) else '—'} de 5 · Recomendação: {v['q3'] if isinstance(v.get('q3'), int) else '—'} de 10")
+        linhas += _abertas_txt(v)
+        linhas.append(f"  Ver no painel: {_link(con, r['dia'], 'abertas')}")
+        linhas.append("")
+    linhas += ["Este aviso não traz e-mail, nome nem telefone de quem respondeu. Os comentários passam por uma limpeza automática de dados pessoais.",
+               f"No máximo um alerta a cada {ALERTA_INTERVALO_MIN} minutos; o que chegar nesse meio-tempo vai junto no próximo."]
+    return titulo, "\n".join(linhas)
+
+
+def alertar(con, novas: list | None = None, agora: datetime | None = None, enviar=None) -> dict:
+    """Alerta de nota baixa logo que a resposta chega. Junta as da mesma busca; no máximo 1 e-mail a cada 15 min (o resto espera na fila
+    pesquisa_estado.alerta_fila e sai na próxima busca ou volta de 5 min). Sem destinatários ou alertas desligados: não guarda nada. Nunca levanta."""
+    try:
+        agora = agora or _agora()
+        est = avisos_estado(con)
+        if not est["para"] or not est["alertas"]:
+            return {"enviado": False, "motivo": "desligado"}
+        try:
+            fila = [int(i) for i in json.loads(_estado(con, "alerta_fila") or "[]")]
+        except (ValueError, TypeError):
+            fila = []
+        for r in _por_ids(con, list(novas or [])):
+            if nota_baixa(r["v"], est) and r["id"] not in fila:
+                fila.append(r["id"])
+        fila = fila[-100:]
+        _estado_set(con, "alerta_fila", json.dumps(fila))
+        con.commit()
+        if not fila:
+            return {"enviado": False, "motivo": "sem nota baixa"}
+        ult = _dt(_estado(con, "alerta_ultimo"))
+        if ult and agora - ult < timedelta(minutes=ALERTA_INTERVALO_MIN):
+            return {"enviado": False, "motivo": "aguardando intervalo", "na_fila": len(fila)}
+        rs = _por_ids(con, fila)
+        _estado_set(con, "alerta_ultimo", _fmt(agora))
+        if not rs:
+            _estado_set(con, "alerta_fila", "[]")
+            con.commit()
+            return {"enviado": False, "motivo": "sem nota baixa"}
+        titulo, corpo = texto_alerta(con, rs, est)
+        erros = _enviar_todos(con, est, titulo, corpo, enviar)
+        if not erros:
+            _estado_set(con, "alerta_fila", "[]")
+        _registrar_envio(con, "alerta", None, est, len(rs), [r["id"] for r in rs], erros)
+        con.commit()
+        registrar(logging.INFO if not erros else logging.WARNING, "pesquisa_alerta",
+                  "Alerta de nota baixa enviado" if not erros else "Alerta de nota baixa não saiu", respostas=len(rs), destinatarios=len(est["para"]), erro=("; ".join(erros))[:160] or None)
+        return {"enviado": not erros, "n": len(rs), "erro": "; ".join(erros) or None, "titulo": titulo, "corpo": corpo}
+    except Exception as e:  # noqa: BLE001
+        registrar(logging.WARNING, "pesquisa_alerta", "Alerta de nota baixa com problema", erro=type(e).__name__)
+        return {"enviado": False, "erro": type(e).__name__}
+
+
+def avisos_periodicos(con) -> dict:
+    """Volta de 5 min (main._resumo_diario_periodico): resumo do dia (se for hora) e alertas que esperavam o intervalo."""
+    return {"resumo": resumo_email(con), "alerta": alertar(con, [])}
+
+
+def _avisos_situacao(con) -> dict:
+    try:
+        ult = {t: con.execute("SELECT quando, ok, erro, n FROM pesquisa_aviso_envio WHERE tipo=? AND (tipo<>'resumo' OR destinatarios>0) ORDER BY id DESC LIMIT 1", (t,)).fetchone()
+               for t in ("resumo", "alerta")}
+        fila = len(json.loads(_estado(con, "alerta_fila") or "[]"))
+    except Exception:  # noqa: BLE001  (banco sem a migração 272)
+        return {}
+    def _local(q):
+        d = _dt(q)
+        return d.replace(tzinfo=timezone.utc).astimezone(FUSO).strftime("%d/%m/%Y %H:%M") if d else (q or "")
+    return {t: ({"quando": _local(r[0]), "ok": bool(r[1]), "erro": r[2] or "", "n": r[3]} if r else None) for t, r in ult.items()} | {"alertas_na_fila": fila}
+
+
+@router.post("/avisos/teste")
+def avisos_teste(u: dict = Depends(auth.exige("admin"))) -> dict:
+    """Enviar um teste agora: o resumo com as respostas desde o último resumo, já, sem contar como o resumo do dia."""
+    con = connect()
+    try:
+        if not avisos_estado(con)["para"]:
+            raise HTTPException(400, "Escolha antes quem recebe os avisos e salve.")
+        r = resumo_email(con, forcar=True)
+        if not r.get("enviado"):
+            raise HTTPException(400, f"O teste não saiu: {r.get('erro') or r.get('motivo')}")
+        return {"ok": True, "enviados": r["enviados"], "n": r["n"]}
+    finally:
+        con.close()
