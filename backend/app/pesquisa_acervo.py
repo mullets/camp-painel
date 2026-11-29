@@ -369,7 +369,8 @@ def retroativo_previa(con, agora: datetime | None = None) -> dict:
             "por_mes": [{"mes": k, "rotulo": f"{k[5:7]}/{k[:4]}", "n": v} for k, v in sorted(meses.items(), reverse=True)],
             "lista": [{"email": pq._mascara(e["email"]), "material": e["material"], "baixado_em": _data_br(e["baixado_em"])} for e in alvos[:300]],
             "pendente": _estado(con, "retro_pendente") == "1",
-            "ja_enviados": con.execute("SELECT COUNT(*) FROM pesquisa_acervo_convite WHERE retroativo=1 AND situacao='enviado'").fetchone()[0]}
+            "ja_enviados": con.execute("SELECT COUNT(*) FROM pesquisa_acervo_convite WHERE retroativo=1 AND situacao='enviado'").fetchone()[0],
+            "oferta": oferta(con)}   # CAMP-MELHORIAS-9: a simulação (POST) também diz a oferta
 
 
 def enviar_retroativo_fundo() -> None:

@@ -697,7 +697,8 @@ def retroativo_previa(con, agora: datetime | None = None) -> dict:
         x["emails"].append(_mascara(e["email"]))
     lista = sorted(sess.values(), key=lambda x: (x["data"], x["hora"]), reverse=True)
     return {"dias": max(1, min(366, _cfg_int(con, "pesquisa.retroativo_dias", 30))), "sessoes": lista, "total": sum(x["n"] for x in lista),
-            "pendente": _estado(con, "retro_pendente") == "1", "ja_enviados": con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE retroativo=1").fetchone()[0]}
+            "pendente": _estado(con, "retro_pendente") == "1", "ja_enviados": con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE retroativo=1").fetchone()[0],
+            "oferta": oferta(con)}   # CAMP-MELHORIAS-9: a simulação (POST) também diz a oferta; sem ela a tela dizia "sem campanha"
 
 
 def enviar_retroativo_fundo() -> None:

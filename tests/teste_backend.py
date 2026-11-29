@@ -20518,8 +20518,12 @@ def filho(modo):
         sim = x.post("/api/pesquisa/acervo/retroativo", json={"enviar": False}).json()
         ver("todos que já baixaram — simular: velho@ e cedo@ ainda não (3 h); nada vai ao site; e-mail mascarado; por mês",
             sim.get("simulado") and sim.get("total") == 1 and sim["lista"][0]["email"] == "v***@ex.com" and sim["por_mes"] and not posts, sim)
+        ver("CAMP-MELHORIAS-9: a simulação (POST) diz a oferta da campanha ativa: 7%, 6 meses (a tela dizia 'sem campanha')",
+            (sim.get("oferta") or {}).get("ativa") is True and sim["oferta"].get("desconto") == "7%" and sim["oferta"].get("validade_voucher") == "6 meses", sim.get("oferta"))
         env = x.post("/api/pesquisa/acervo/retroativo", json={"enviar": True}).json()
         cvr = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("CAMP-MELHORIAS-9: o envio retroativo também devolve a oferta e manda {{desconto}}/{{validade_voucher}} (7%, 6 meses) ao site",
+            (env.get("oferta") or {}).get("ativa") is True and cvr and cvr[0].get("desconto_pct") == 7 and cvr[0].get("validade_meses") == 6, (env.get("oferta"), cvr))
         ver("todos que já baixaram — enviar: TR38 a quem falta, gravado como retroativo, mesmo com o envio desligado; ninguém repete",
             env.get("na_fila") == 1 and len(cvr) == 1 and cvr[0]["download"] == 5004 and c.execute("SELECT retroativo FROM pesquisa_acervo_convite WHERE origem_id=5004").fetchone()[0] == 1
             and x.post("/api/pesquisa/acervo/retroativo", json={"enviar": False}).json()["total"] == 0, (env, cvr))
@@ -20686,8 +20690,12 @@ def filho(modo):
         ses = {s["sessao"]: s for s in sim.get("sessoes", [])}
         ver("visitas anteriores — simular: só a 901 (entrou, 10 dias); nada vai ao site; e-mail mascarado",
             sim.get("simulado") and sim.get("total") == 1 and list(ses) == [pq.sessao_de(dv(10), "10:00")] and ses[list(ses)[0]]["emails"] == ["p***@ex.com"] and not [p for p in posts if p[0].endswith("/convite")], sim)
+        ver("CAMP-MELHORIAS-9: a simulação (POST) diz a oferta da campanha ativa: 7%, 6 meses (a tela dizia 'sem campanha')",
+            (sim.get("oferta") or {}).get("ativa") is True and sim["oferta"].get("desconto") == "7%" and sim["oferta"].get("validade_voucher") == "6 meses", sim.get("oferta"))
         env = x.post("/api/pesquisa/retroativo", json={"enviar": True}).json()
         cvr = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("CAMP-MELHORIAS-9: o envio retroativo também devolve a oferta e manda {{desconto}}/{{validade_voucher}} (7%, 6 meses) ao site",
+            (env.get("oferta") or {}).get("ativa") is True and cvr and cvr[0].get("desconto_pct") == 7 and cvr[0].get("validade_meses") == 6, (env.get("oferta"), cvr))
         ver("visitas anteriores — enviar: TR35 agora (sem as 2 h) só à 901, gravado como retroativo, mesmo com o envio desligado",
             env.get("na_fila") == 1 and [(p["ingresso"], p["lembrete"]) for p in cvr] == [(901, 0)] and c.execute("SELECT retroativo FROM pesquisa_convite WHERE ingresso_site_id=901").fetchone()[0] == 1, (env, cvr))
         ver("visitas anteriores — depois de enviar, ninguém repete", x.post("/api/pesquisa/retroativo", json={"enviar": False}).json().get("total") == 0)
