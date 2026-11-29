@@ -63,6 +63,7 @@ MODELOS = {
     "nota_fiscal_pedido": ("", "Pedido de nota fiscal ao fornecedor"),
     "pesquisa_convite": ("TR35", "Pesquisa de visita — convite"), "pesquisa_lembrete": ("TR36", "Pesquisa de visita — lembrete"),   # CAMP-PESQUISA 29/11/2026
     "voucher_desconto": ("TR37", "Voucher de desconto"),
+    "pesquisa_acervo_convite": ("TR38", "Pesquisa do acervo — convite"), "pesquisa_acervo_lembrete": ("TR39", "Pesquisa do acervo — lembrete"),   # CAMP-PESQUISA-ACERVO
 }
 TR_MODELO = {tr: k for k, (tr, _n) in MODELOS.items() if tr}   # cobrança avulsa antiga: o evento só tem "template"
 REGISTRO_ORIGEM = {"camp_solicitacao": "formulario", "camp_contato": "formulario", "camp_agendamento": "visita", "camp_inscricao": "inscricao",

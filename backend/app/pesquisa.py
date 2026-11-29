@@ -23,6 +23,9 @@ Formulário no Tally (rascunho jePYea; ver docs/pesquisa-visita-tally.md). Como 
 - LGPD: só admin e master. Respostas guardadas `pesquisa.retencao_meses` (24); a limpeza simula antes. Nada de dado pessoal no log.
 - Recompensa (vouchers, outro ramo): resposta NOVA e válida com convite ligado a um ingresso chama
   `vouchers.recompensar_resposta(con, convite, ingresso_id)` SE o módulo existir (nunca levanta; uma por convite).
+- CAMP-PESQUISA-ACERVO (29/11/2026, contrato 1.42): a mesma busca traz também a "Pesquisa sobre o acervo online" (quem baixou do
+  site; módulo pesquisa_acervo.py). Cada resposta tem `tipo` (visita | acervo: o site diz pelo formId; site antigo: campo escondido
+  "download" ou convite do acervo = acervo). Tudo daqui (indicadores, abertas, mapa, CSV) conta SÓ as da visita.
 """
 from __future__ import annotations
 
@@ -179,6 +182,7 @@ def perguntas() -> dict:
 
 
 PERGUNTAS = perguntas()
+PERGUNTAS_VISITA = PERGUNTAS
 
 
 def _indices_padrao() -> tuple[dict, dict]:
@@ -193,6 +197,7 @@ def _indices_padrao() -> tuple[dict, dict]:
 
 
 ROT_PADRAO, LIN_PADRAO = _indices_padrao()
+ROT_VISITA, LIN_VISITA = ROT_PADRAO, LIN_PADRAO
 
 
 def _mapa_editado(con) -> dict:
@@ -225,9 +230,11 @@ def _lista(v) -> list[str]:
     return [_txt(v, 300)]
 
 
-def normalizar(campos: list, mapa: dict | None = None, aprender: list | None = None) -> tuple[dict, list]:
+def normalizar(campos: list, mapa: dict | None = None, aprender: list | None = None, base: tuple | None = None) -> tuple[dict, list]:
     """Campos do site → ({chave: valor}, [campos sem correspondência]). Matriz: {chave_linha: 1..5 | "na"}.
-    `aprender` recebe (origem, chave) das chaves do Tally casadas pelo texto (para gravar depois)."""
+    `aprender` recebe (origem, chave) das chaves do Tally casadas pelo texto (para gravar depois).
+    `base` = (PERGUNTAS, ROT_PADRAO, LIN_PADRAO, KEY_PADRAO) de outra pesquisa (a do acervo); sem ela, a da visita."""
+    PERGUNTAS, ROT_PADRAO, LIN_PADRAO, KEY_PADRAO = base or (PERGUNTAS_VISITA, ROT_VISITA, LIN_VISITA, {})
     mapa = mapa or {}
     out: dict = {}
     sobra: list = []
@@ -238,7 +245,7 @@ def normalizar(campos: list, mapa: dict | None = None, aprender: list | None = N
         tipo = str(f.get("tipo") or "")
         if tipo.startswith("HIDDEN") or tipo == "INPUT_EMAIL":
             continue
-        ch = mapa.get("key:" + key) if key else None
+        ch = (mapa.get("key:" + key) or KEY_PADRAO.get(key)) if key else None
         nr = _norm(rot)
         if not ch:
             ch = mapa.get("rotulo:" + nr) or ROT_PADRAO.get(nr)
@@ -311,20 +318,25 @@ def _gravar(con, x: dict, mapa: dict) -> int:
               for c in (x.get("campos") or []) if isinstance(c, dict) and str(c.get("tipo") or "") != "INPUT_EMAIL"]
     sessao = re.sub(r"[^A-Za-z0-9_\-|:]", "", str(x.get("sessao") or ""))[:60]
     convite = re.sub(r"[^A-Za-z0-9_\-]", "", str(x.get("convite") or ""))[:64]
+    download = re.sub(r"[^0-9]", "", str(x.get("download") or ""))[:12]
+    tipo = _tipo_resposta(con, x, convite, download)
     resp = _utc(x.get("respondida_em")) or _utc(x.get("recebida_em")) or _fmt(_agora())
     vals = {"site_id": int(x.get("id") or 0) or None, "formulario": _txt(x.get("formulario"), 40), "recebida_em": _utc(x.get("recebida_em")) or None,
             "respondida_em": resp, "sessao": sessao or None, "convite": convite or None,
             "campos": json.dumps(campos, ensure_ascii=False), "optin": 1 if x.get("optin") else 0,
-            "anonimizado": 1 if x.get("anonimizado") else 0, "alterado_em": _utc(x.get("alterado_em")) or None}
+            "anonimizado": 1 if x.get("anonimizado") else 0, "alterado_em": _utc(x.get("alterado_em")) or None,
+            "tipo": tipo, "download": download or None}
     velho = con.execute("SELECT id FROM pesquisa_resposta WHERE resposta_id=?", (rid,)).fetchone()
     aprender: list = []
-    normalizar(campos, mapa, aprender)
+    normalizar(campos, mapa, aprender, base=_base_acervo() if tipo == "acervo" else None)
     for origem, ch in aprender:
         con.execute("INSERT OR IGNORE INTO pesquisa_mapa (origem, chave, por) VALUES (?,?, 'aprendido')", (origem, ch))
         mapa.setdefault(origem, ch)
     if velho:
         con.execute(f"UPDATE pesquisa_resposta SET {', '.join(k + '=?' for k in vals)}, visto_em=datetime('now') WHERE id=?", (*vals.values(), velho[0]))
         return 0
+    if tipo == "acervo":
+        return _gravar_acervo(con, rid, sessao, convite, resp, vals)
     teste = 1 if sessao.lower().startswith("teste") else 0
     dup = 0
     conv = None
@@ -337,6 +349,50 @@ def _gravar(con, x: dict, mapa: dict) -> int:
                 (rid, teste, dup, *vals.values()))
     if conv and not dup and not teste:
         _recompensar(con, convite, conv[0])
+    return 1
+
+
+def _base_acervo():
+    from . import pesquisa_acervo
+    return pesquisa_acervo.BASE
+
+
+def _tipo_resposta(con, x: dict, convite: str, download: str) -> str:
+    """visita | acervo. O site diz (contrato 1.42, pelo formId); site antigo: campo "download" ou convite do acervo = acervo."""
+    t = str(x.get("tipo") or "")
+    if t in ("visita", "acervo"):
+        return t
+    if download:
+        return "acervo"
+    if convite:
+        try:
+            if con.execute("SELECT 1 FROM pesquisa_acervo_convite WHERE token=?", (convite,)).fetchone():
+                return "acervo"
+        except Exception:  # noqa: BLE001  (banco sem a migração 272)
+            pass
+    return "visita"
+
+
+def _gravar_acervo(con, rid: str, sessao: str, convite: str, resp: str, vals: dict) -> int:
+    """Resposta NOVA da pesquisa do acervo: liga ao convite do acervo (uma por convite) e dá o voucher da campanha do acervo."""
+    teste = 1 if sessao.lower().startswith("teste") else 0
+    dup = 0
+    conv = None
+    if convite:
+        dup = 1 if con.execute("SELECT 1 FROM pesquisa_resposta WHERE convite=? AND duplicada=0", (convite,)).fetchone() else 0
+        conv = con.execute("SELECT uso_id FROM pesquisa_acervo_convite WHERE token=?", (convite,)).fetchone()
+        if conv and not dup:
+            con.execute("UPDATE pesquisa_acervo_convite SET respondido_em=? WHERE token=? AND respondido_em IS NULL", (resp, convite))
+    con.execute(f"INSERT INTO pesquisa_resposta (resposta_id, teste, duplicada, {', '.join(vals)}, visto_em) VALUES (?,?,?, {', '.join('?' * len(vals))}, datetime('now'))",
+                (rid, teste, dup, *vals.values()))
+    if conv and not dup and not teste:
+        try:
+            from . import vouchers
+            f = getattr(vouchers, "recompensar_acervo", None)
+            if callable(f):
+                f(con, convite, int(conv[0]))
+        except Exception as e:  # noqa: BLE001
+            registrar(logging.WARNING, "pesquisa_recompensa", "Recompensa da pesquisa do acervo com problema", erro=type(e).__name__)
     return 1
 
 
@@ -674,7 +730,13 @@ def rodada(force: bool = False) -> dict:
         con.commit()
         if not _tem_site(con):
             return {"sem_site": True}
-        return {"coleta": coletar(con), "convites": enviar_convites(con)}
+        out = {"coleta": coletar(con), "convites": enviar_convites(con)}
+        try:                                  # CAMP-PESQUISA-ACERVO: convites a quem baixou (desligado por padrão; nunca levanta)
+            from . import pesquisa_acervo
+            out["acervo"] = pesquisa_acervo.enviar_convites(con)
+        except Exception as e:  # noqa: BLE001
+            registrar(logging.WARNING, "pesquisa_rodada", "Convites da pesquisa do acervo com problema", erro=type(e).__name__)
+        return out
     except Exception as e:  # noqa: BLE001
         registrar(logging.WARNING, "pesquisa_rodada", "Rodada da pesquisa com problema", erro=type(e).__name__)
         return {"erro": type(e).__name__}
@@ -691,11 +753,14 @@ def _media(vs: list) -> float | None:
     return round(sum(vs) / len(vs), 2) if len(vs) >= N_MIN else None
 
 
+SO_VISITA = "COALESCE(tipo,'visita')='visita'"
+
+
 def _respostas(con, de: str, ate: str, sessao: str = "") -> list[dict]:
     """Respostas válidas do período (datas São Paulo, inclusivas), normalizadas."""
     ini = datetime.fromisoformat(de + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None)
     fim = datetime.fromisoformat(ate + "T00:00:00").replace(tzinfo=FUSO).astimezone(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
-    q = "SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND respondida_em >= ? AND respondida_em < ?"
+    q = f"SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND respondida_em >= ? AND respondida_em < ? AND {SO_VISITA}"
     args: list = [_fmt(ini), _fmt(fim)]
     if sessao:
         q += " AND sessao=?"
@@ -890,8 +955,8 @@ def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", sessao: 
     atual = calcular(rs, cv, rp)
     out = {"periodo": {"de": d1.isoformat(), "ate": d2.isoformat(), "preset": preset or "personalizado"}, "sessao": sessao, "atual": atual,
            "serie": _serie(rs, d1, d2), "n_min": N_MIN, "nota_metodo": NOTA_METODO,
-           "sessoes": [r[0] for r in con.execute("SELECT DISTINCT sessao FROM pesquisa_resposta WHERE sessao IS NOT NULL AND sessao<>'' AND teste=0 ORDER BY sessao DESC LIMIT 200")],
-           "total_guardadas": con.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0],
+           "sessoes": [r[0] for r in con.execute(f"SELECT DISTINCT sessao FROM pesquisa_resposta WHERE sessao IS NOT NULL AND sessao<>'' AND teste=0 AND {SO_VISITA} ORDER BY sessao DESC LIMIT 200")],
+           "total_guardadas": con.execute(f"SELECT COUNT(*) FROM pesquisa_resposta WHERE {SO_VISITA}").fetchone()[0],
            "trechos": trechos(rs)}
     if comparar:
         dias = (d2 - d1).days + 1
@@ -981,7 +1046,7 @@ def _situacao(con) -> dict:
     return {"ultima_busca": _estado(con, "ultima_busca"), "ultimo_erro": _estado(con, "ultimo_erro"), "sem_rota": _estado(con, "sem_rota") == "1",
             "envio_ativo": _cfg(con, "pesquisa.envio_ativo", "0") == "1", "problema": sit, "problema_texto": det, "problema_em": quando,
             "convites": con.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE situacao='enviado'").fetchone()[0],
-            "respostas": con.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0], "versao_site": VERSAO_SITE, "template": TEMPLATE, "template_lembrete": TEMPLATE_LEMBRETE}
+            "respostas": con.execute(f"SELECT COUNT(*) FROM pesquisa_resposta WHERE {SO_VISITA}").fetchone()[0], "versao_site": VERSAO_SITE, "template": TEMPLATE, "template_lembrete": TEMPLATE_LEMBRETE}
 
 
 @router.get("")
@@ -1050,7 +1115,7 @@ def ver_mapa(u: dict = Depends(auth.exige("admin"))) -> dict:
     try:
         ed = _mapa_editado(con)
         sobra: dict = {}
-        for r in con.execute("SELECT campos FROM pesquisa_resposta ORDER BY id DESC LIMIT 500"):
+        for r in con.execute(f"SELECT campos FROM pesquisa_resposta WHERE {SO_VISITA} ORDER BY id DESC LIMIT 500"):
             _, s = normalizar(json.loads(r[0] or "[]"), ed)
             for x in s:
                 k = x["key"] + "|" + x["rotulo"]
@@ -1447,7 +1512,7 @@ def _por_ids(con, ids: list) -> list[dict]:
         return []
     mapa = _mapa_editado(con)
     out = []
-    q = f"SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND id IN ({','.join('?' * len(ids))}) ORDER BY respondida_em, id"
+    q = f"SELECT * FROM pesquisa_resposta WHERE teste=0 AND duplicada=0 AND {SO_VISITA} AND id IN ({','.join('?' * len(ids))}) ORDER BY respondida_em, id"   # resumo e alerta: só a visita
     for r in con.execute(q, [int(i) for i in ids]):
         v, _ = normalizar(json.loads(r["campos"] or "[]"), mapa)
         local = (_dt(r["respondida_em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO)

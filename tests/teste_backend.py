@@ -99,6 +99,7 @@ MODOS_RAPIDOS |= {"financeiro_mp_saida_sem_direcao"}   # CAMP-FIN 24/11/2026: Pi
 MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guiada (fases, próximo passo, guia da fase, captação, campos na página; linha própria)
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
@@ -20390,6 +20391,160 @@ def filho(modo):
         ver("tela: botão Conferir Amigos das doações pagas, aviso Vira Amigo… e Origem no detalhe do Amigo",
             "Conferir Amigos das doações pagas" in html and "Vira Amigo da CAMP quando a contribuição for paga." in html and "data-am-doacao=" in html and "data-doa-amigo=" in html)
         for l in res: print(l)
+    elif modo == "pesquisa_acervo":
+        # CAMP-PESQUISA-ACERVO 29/11/2026 · "Pesquisa sobre o acervo online" para quem baixou do site (Tally o9GYK1, contrato 1.42). Rafael:
+        # "mandava no mesmo dia algumas horas depois, e hoje vamos disparar para todos." Site e Sender FALSOS (nenhum e-mail real).
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import sys as _sys
+        from datetime import datetime as _dt_, timedelta as _td_
+        from zoneinfo import ZoneInfo as _ZI
+        import json, re
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq, pesquisa_acervo as pa, vouchers as vc, lgpd
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cfg = dict(c.execute("SELECT chave, valor FROM configuracao WHERE chave LIKE 'pesquisa_acervo.%' OR chave='vouchers.campanha_pesquisa_acervo'").fetchall())
+        camp = c.execute("SELECT pct, dias_validade, vale, ativa, motivo_email FROM voucher_campanha WHERE slug='pesquisa-acervo-online'").fetchone()
+        ver("migração 273: envio DESLIGADO, 3 h, 1 por e-mail a cada 90 dias, lembrete 3 dias, formulário o9GYK1; campanha 7%, 180 dias, três lugares, DESLIGADA",
+            cfg.get("pesquisa_acervo.envio_ativo") == "0" and cfg.get("pesquisa_acervo.atraso_horas") == "3" and cfg.get("pesquisa_acervo.intervalo_dias") == "90"
+            and cfg.get("pesquisa_acervo.lembrete_dias") == "3" and cfg.get("pesquisa_acervo.tally_url") == "https://tally.so/r/o9GYK1"
+            and tuple(camp) == (7, 180, "ingressos,cursos,cobrancas", 0, "por responder a pesquisa sobre o acervo online"), (cfg, tuple(camp) if camp else None))
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados
+            def json(s): return s._d
+        posts = []
+        class H:
+            def __init__(s): s.itens, s.convite, s.por_download = [], (200, {"ok": True, "enviado": True}), {}
+            def get(s, path, params=None):
+                if path.endswith("/pesquisa/config"): return Resp(200, {"segredo_configurado": True, "webhook_url": "u", "formularios": [{"id": "o9GYK1", "tipo": "acervo", "segredo_proprio": False}], "acervo_convite_configurado": True})
+                return Resp(200, {"itens": s.itens, "agora": "2026-11-29T12:00:00Z"})
+            def post(s, path, json=None):
+                posts.append((path, json))
+                if path.endswith("/pesquisa/config"): return Resp(200, {"ok": True})
+                if path.endswith("/vouchers/email") or path.endswith("/vouchers"): return Resp(200, {"ok": True, "enviado": True, "sender": {"id": "x"}})
+                return Resp(*s.por_download.get((json or {}).get("download"), s.convite))
+        h = H()
+        class WPF:
+            def __init__(s): s.h = h
+        pq._wp = lambda: WPF(); vc._wp = lambda: WPF()
+        SP = _ZI("America/Sao_Paulo")
+        agora = _dt_.utcnow().replace(microsecond=0)
+        def loc(horas): return (agora - _td_(hours=horas)).replace(tzinfo=__import__("datetime").timezone.utc).astimezone(SP).strftime("%Y-%m-%d %H:%M:%S")
+        c.execute("INSERT OR IGNORE INTO projeto (codigo, titulo) VALUES ('F012-P0003','Residência Teste')") if c.execute("SELECT 1 FROM pragma_table_info('projeto') WHERE name='titulo'").fetchone() else None
+        n_ = [0]
+        def DL(email, horas, mat="F012-P0003", nome="Maria Lima", anon=0, uso="Pesquisa de mestrado"):
+            n_[0] += 1
+            c.execute("INSERT INTO uso_download (form_id, origem_id, recebida_em, nome, email, instituicao, uso, material_codigo, projeto_codigo, anonimizada) VALUES (4,?,?,?,?,?,?,?,?,?)",
+                      (5000 + n_[0], loc(horas), nome, email, "FAU USP", uso, mat, mat, anon))
+            return 5000 + n_[0]
+        DL("maria@ex.com", 5); DL("maria@ex.com", 4, mat="F012-P0004")      # duas vezes: um convite só
+        DL("cedo@ex.com", 1)                                                 # ainda não deu 3 h
+        DL("velho@ex.com", 24 * 10)                                          # fora da janela automática (vai no "todos")
+        DL("anon@ex.com", 5, anon=1)                                         # LGPD
+        DL("qa+teste@ex.com", 5, uso="teste")                                # teste
+        DL("saiu@ex.com", 5)
+        c.execute("INSERT OR REPLACE INTO contato_descadastro (email, motivo, por) VALUES ('saiu@ex.com','pediu','teste')"); c.commit()
+        el = pa.elegiveis(c, agora)
+        ver("elegíveis (automático): 3 h depois do download, um por e-mail, sem anonimizado, teste, descadastrado nem fora da janela",
+            [e["email"] for e in el] == ["maria@ex.com"] and el[0]["origem_id"] == 5002 and "e mais 1" in el[0]["material"], el)
+        out = pa.enviar_convites(c, WPF(), agora)
+        ver("envio DESLIGADO por padrão: nada vai ao site", out["desligado"] and not posts, out)
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='pesquisa_acervo.envio_ativo'"); c.commit()
+        h.convite = (409, {"code": "camp_sender_sem_template"})
+        out = pa.enviar_convites(c, WPF(), agora)
+        ver("sem o TR38: para, nada gravado e a tela diz qual modelo falta", out["parou"] == "sem_template" and not c.execute("SELECT COUNT(*) FROM pesquisa_acervo_convite").fetchone()[0] and "TR38" in pa._situacao(c)["problema_texto"], out)
+        h.convite = (200, {"ok": True, "enviado": True}); posts.clear()
+        c.execute("UPDATE voucher_campanha SET ativa=1 WHERE slug='pesquisa-acervo-online'"); c.commit()
+        out = pa.enviar_convites(c, WPF(), agora)
+        cv = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("convite: tipo acervo, download = id da entrada, link o9GYK1?download=&convite= sem e-mail nem nome, material, data, 7% e 6 meses",
+            out["enviados"] == 1 and len(cv) == 1 and cv[0]["tipo"] == "acervo" and cv[0]["download"] == 5002 and cv[0]["link"].startswith("https://tally.so/r/o9GYK1?download=5002&convite=")
+            and "@" not in cv[0]["link"] and "Maria" not in json.dumps(cv[0]) and cv[0]["desconto_pct"] == 7 and cv[0]["validade_meses"] == 6
+            and cv[0]["material"] == "F012-P0004 e mais 1" and re.match(r"\d\d/\d\d/\d{4}$", cv[0]["data_download"]) and not cv[0]["lembrete"], cv)
+        nova = DL("maria@ex.com", 0); posts.clear()
+        out = pa.enviar_convites(c, WPF(), agora + _td_(hours=4))
+        dls = [p[1]["download"] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("um convite por e-mail a cada 90 dias, mesmo baixando de novo (cedo@ entra quando completa 3 h)", nova not in dls and dls == [5003], dls)
+        # site recusa por descadastro do Sender: grava, não repete
+        DL("sender_saiu@ex.com", 5); h.por_download = {5000 + n_[0]: (409, {"code": "camp_pesquisa_descadastrado"})}; posts.clear()
+        out = pa.enviar_convites(c, WPF(), agora)
+        ver("o site recusa (cancelou no Sender): fica registrado e não tenta de novo", out["pulados"] == 1 and c.execute("SELECT situacao FROM pesquisa_acervo_convite WHERE origem_id=?", (5000 + n_[0],)).fetchone()[0] == "descadastrado"
+            and not pa.elegiveis(c, agora), out)
+        # resposta do acervo pela busca da pesquisa: tipo, convite, voucher, fora da visita
+        tok = c.execute("SELECT token FROM pesquisa_acervo_convite WHERE origem_id=5002").fetchone()[0]
+        def CAMPOS(a3=4, a6="Sim", a13=4, a14=5, a16=9, a5="TFG sobre a obra de Rino Levi"):
+            return [{"key": "question_x1", "rotulo": "1. Para que você está usando (ou vai usar) o material baixado?", "tipo": "CHECKBOXES", "valor": ["Trabalho de graduação (TFG/TCC, disciplina)"]},
+                    {"key": "question_4ALEoo", "rotulo": "3. O material atendeu ao que você precisava?", "tipo": "LINEAR_SCALE", "valor": a3},
+                    {"key": "question_x42gP9", "rotulo": "6. Quando o trabalho estiver pronto, podemos entrar em contato para conhecer o resultado ou divulgá-lo (com crédito)?", "tipo": "MULTIPLE_CHOICE", "valor": [a6]},
+                    {"key": "question_eKLy7o", "rotulo": "12. Como você avalia o site nestes aspectos?", "tipo": "MATRIX", "valor": {"Busca (encontrar pelo nome, endereço, código)": "4", "Uso no celular": "Não usei"}},
+                    {"key": "question_WDPQMQ", "rotulo": "13. O site facilita fazer o que eu preciso.", "tipo": "LINEAR_SCALE", "valor": a13},
+                    {"key": "question_aK0kDy", "rotulo": "14. O site é fácil de usar.", "tipo": "LINEAR_SCALE", "valor": a14},
+                    {"key": "question_6AR4O5", "rotulo": "15. Como você avalia o material baixado?", "tipo": "MATRIX", "valor": {"Resolução e nitidez da imagem": "5", "Formato do arquivo": "Não sei avaliar"}},
+                    {"key": "question_71ojVz", "rotulo": "16. De 0 a 10, qual a probabilidade de você recomendar o acervo da CAMP a um colega?", "tipo": "LINEAR_SCALE", "valor": a16},
+                    {"key": "question_21LVJb", "rotulo": "5. Conte em poucas palavras o que você vai produzir com o material.", "tipo": "TEXTAREA", "valor": a5}]
+        quando = (agora - _td_(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        h.itens = [{"id": 9001, "resposta_id": "ac-1", "tipo": "acervo", "download": "5002", "convite": tok, "respondida_em": quando, "recebida_em": quando, "campos": CAMPOS()},
+                   {"id": 9002, "resposta_id": "ac-2", "download": "5002", "convite": tok, "respondida_em": quando, "recebida_em": quando, "campos": CAMPOS()}]   # sem "tipo" (site antigo) e repetida
+        posts.clear(); pq.coletar(c, WPF())
+        rows = [tuple(r) for r in c.execute("SELECT resposta_id, tipo, duplicada, download FROM pesquisa_resposta ORDER BY id")]
+        cod = c.execute("SELECT email, origem_ref FROM voucher_codigo v JOIN voucher_campanha k ON k.id=v.campanha_id WHERE k.slug='pesquisa-acervo-online'").fetchall()
+        ver("resposta: tipo acervo (pelo site, ou pelo campo download no site antigo), liga ao convite, a segunda do mesmo convite fica fora",
+            rows == [("ac-1", "acervo", 0, "5002"), ("ac-2", "acervo", 1, "5002")] and c.execute("SELECT respondido_em FROM pesquisa_acervo_convite WHERE token=?", (tok,)).fetchone()[0], rows)
+        ver("voucher da campanha do acervo, UM por convite, ao e-mail do download; e-mail TR37 com o motivo do acervo",
+            [tuple(x) for x in cod] == [("maria@ex.com", "pesquisa:" + tok)] and any(p[0].endswith("/vouchers/email") and "acervo online" in json.dumps(p[1], ensure_ascii=False) for p in posts), ([tuple(x) for x in cod], [p[0] for p in posts]))
+        ver("a pesquisa da visita não conta as respostas do acervo", pq.painel(c, "trimestre")["atual"]["n"] == 0 and pq.painel(c, "trimestre")["total_guardadas"] == 0)
+        # indicadores
+        v, sobra = pa.normalizar(CAMPOS())
+        ver("normaliza pelo mapa do Tally: escala, matriz ('Não usei' → fora), múltipla, NPS, texto", v.get("a3") == 4 and v.get("a12_busca") == 4 and v.get("a12_celular") == "na"
+            and v.get("a15_resolucao") == 5 and v.get("a15_formato") == "na" and v.get("a1") == ["Trabalho de graduação (TFG/TCC, disciplina)"] and v.get("a16") == 9 and not sobra, (v, sobra))
+        RS = [{"v": pa.normalizar(CAMPOS(a3=a3, a13=a13, a14=a14, a16=a16, a6=a6))[0], "dia": agora.date()} for a3, a13, a14, a16, a6 in
+              ((5, 5, 5, 10, "Sim"), (4, 4, 4, 9, "Não"), (3, 3, 4, 7, "Sim"), (2, 2, 2, 3, "Não"), (5, 5, 4, 10, "Sim"), (4, 4, 5, 6, "Não"))]
+        ind = pa.calcular(RS, 10, 6)
+        ver("UMUX-Lite = média de ((p13−1)+(p14−1))/8×100 = 72,9", ind["umux"]["valor"] == 72.9, ind["umux"])
+        ver("NPS do acervo: 3 promotores, 1 neutro, 2 detratores → 16,7; atendeu média 3,83 e % 4–5 = 66,7; contato sim 50%",
+            ind["nps"]["valor"] == 16.7 and ind["atendeu"]["media"] == 3.83 and ind["atendeu"]["pct45"] == 66.7 and ind["contato"]["pct"] == 50.0 and ind["taxa_resposta"]["pct"] == 60.0, (ind["nps"], ind["atendeu"], ind["contato"]))
+        ver("n < 5: n insuficiente", pa.calcular(RS[:3])["umux"]["valor"] is None and pa.calcular(RS[:3])["nps"]["valor"] is None)
+        # "todos que já baixaram": simular e enviar
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa_acervo.envio_ativo'")
+        c.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','x',1) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor"); c.commit()
+        x = TestClient(app, raise_server_exceptions=False)
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        posts.clear()
+        sim = x.post("/api/pesquisa/acervo/retroativo", json={"enviar": False}).json()
+        ver("todos que já baixaram — simular: velho@ e cedo@ ainda não (3 h); nada vai ao site; e-mail mascarado; por mês",
+            sim.get("simulado") and sim.get("total") == 1 and sim["lista"][0]["email"] == "v***@ex.com" and sim["por_mes"] and not posts, sim)
+        env = x.post("/api/pesquisa/acervo/retroativo", json={"enviar": True}).json()
+        cvr = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("todos que já baixaram — enviar: TR38 a quem falta, gravado como retroativo, mesmo com o envio desligado; ninguém repete",
+            env.get("na_fila") == 1 and len(cvr) == 1 and cvr[0]["download"] == 5004 and c.execute("SELECT retroativo FROM pesquisa_acervo_convite WHERE origem_id=5004").fetchone()[0] == 1
+            and x.post("/api/pesquisa/acervo/retroativo", json={"enviar": False}).json()["total"] == 0, (env, cvr))
+        posts.clear(); pa.enviar_convites(c, WPF(), _dt_.utcnow() + _td_(days=3, hours=1))
+        lem = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("lembrete TR39 depois de 3 dias, só a quem não respondeu (o retroativo), mesmo com o envio desligado", [(p["download"], p["lembrete"]) for p in lem] == [(5004, 1)], lem)
+        # telas e papéis
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("sem login 401; operador 403; admin 200", TestClient(app, raise_server_exceptions=False).get("/api/pesquisa/acervo").status_code == 401 and op.get("/api/pesquisa/acervo").status_code == 403 and x.get("/api/pesquisa/acervo").status_code == 200)
+        d = x.get("/api/pesquisa/acervo?preset=trimestre").json()
+        ver("painel do acervo: n, KPIs (atendeu, facilidade, UMUX, NPS, taxa), série e nota de método", d["atual"]["n"] == 1 and set(d["kpis"]) == {"n", "atendeu_media", "facilidade_media", "umux", "nps", "taxa_resposta"} and "UMUX" in d["nota_metodo"], str(d)[:300])
+        ct = x.get("/api/pesquisa/acervo/contatos?preset=trimestre").json()
+        ver("pode contatar (a6 = Sim): a pessoa do download (admin); operador não vê", ct["total"] == 1 and ct["itens"][0]["email"] == "maria@ex.com" and "Rino Levi" in ct["itens"][0]["producao"] and op.get("/api/pesquisa/acervo/contatos").status_code == 403, ct)
+        csvr = x.get("/api/pesquisa/acervo/respostas.csv?preset=ano").text
+        ver("exportações: respostas sem e-mail nem convite (com UMUX por resposta); indicadores com UMUX-Lite e NPS", "@" not in csvr and "convite" not in csvr.splitlines()[0] and "umux_lite" in csvr.splitlines()[0]
+            and "UMUX-Lite" in x.get("/api/pesquisa/acervo/agregados.csv?preset=ano").text, csvr[:200])
+        ab = x.get("/api/pesquisa/acervo/abertas?preset=ano").json()
+        ver("respostas abertas do acervo (a5, a17, a18)", ab["total"] == 1 and ab["itens"][0]["textos"][0]["chave"] == "a5", ab)
+        posts.clear(); rc_ = x.put("/api/pesquisa/acervo/config", json={"tally_url": "https://tally.so/r/Novo123", "atraso_horas": 2})
+        ver("config: formulário novo é avisado ao site como 'acervo'; limites", rc_.status_code == 200 and posts and posts[-1][1] == {"formulario": {"id": "Novo123", "tipo": "acervo"}}
+            and x.put("/api/pesquisa/acervo/config", json={"atraso_horas": 999}).status_code == 400 and x.put("/api/pesquisa/acervo/config", json={"tally_url": "http://x"}).status_code == 400, rc_.text)
+        ver("convites: lista mascarada", all("***@" in e["email"] for e in x.get("/api/pesquisa/acervo/convites").json()["receberiam"]))
+        # LGPD
+        n_l = pa.desligar_pessoa(c, "maria@ex.com"); c.commit()
+        ver("LGPD (apagar pessoa): some o hash do e-mail dos convites do acervo", n_l == 1 and not c.execute("SELECT COUNT(*) FROM pesquisa_acervo_convite WHERE email_hash=?", (pa._hash("maria@ex.com"),)).fetchone()[0])
+        for l in res: print(l)
     elif modo == "pesquisa_publico":
         # CAMP-PESQUISA 29/11/2026 · Pesquisa de público da visita (Tally → site → painel, contrato 1.40). Rafael: só quem teve a entrada
         # confirmada na PORTARIA recebe, 2 h depois da entrada; um lembrete (3 dias; 0 = sem); visitas anteriores com simulação antes.
@@ -24694,7 +24849,8 @@ def filho(modo):
         ver("migração 271: campanha da pesquisa 7%, 180 dias, 1 por pessoa, não acumula, DESLIGADA, vale em ingressos, cursos e cobranças", (camp.get("pct"), camp.get("dias_validade"), camp.get("limite_pessoa"), camp.get("acumula"), camp.get("ativa"), camp.get("vale")) == (7, 180, 1, 0, 0, "ingressos,cursos,cobrancas")
             and camp.get("motivo_email") == "por responder a pesquisa da visita à Residência João Marino", camp)
         ver("migração 271: configurações (campanha da pesquisa, link das atividades, ritmo) e nenhuma sensível",
-            {r[0]: (r[1], r[2]) for r in c.execute("SELECT chave, valor, sensivel FROM configuracao WHERE chave LIKE 'vouchers.%'")} == {"vouchers.campanha_pesquisa": ("pesquisa-visita-jm", 0), "vouchers.link_atividades": ("https://camp.arq.br/", 0), "vouchers.coleta_min": ("10", 0)})
+            {r[0]: (r[1], r[2]) for r in c.execute("SELECT chave, valor, sensivel FROM configuracao WHERE chave LIKE 'vouchers.%'")} == {"vouchers.campanha_pesquisa": ("pesquisa-visita-jm", 0), "vouchers.link_atividades": ("https://camp.arq.br/", 0), "vouchers.coleta_min": ("10", 0),
+                                                                                                                                 "vouchers.campanha_pesquisa_acervo": ("pesquisa-acervo-online", 0)})   # migração 273 (CAMP-PESQUISA-ACERVO)
         # ---- códigos
         cods = [vc.gerar_codigo("CAMP") for _ in range(3000)]
         ver("código CAMP-XXXX-XXXX só com Crockford (sem I, L, O, U)", all(_re.fullmatch(r"CAMP-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}", k) for k in cods), cods[:3])
@@ -27316,6 +27472,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Pesquisa de público: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 34, "Pesquisa de público: todas as verificações rodaram")
+print("Pesquisa do acervo online: convites a quem baixou (site falso), todos que já baixaram, indicadores, UMUX-Lite, voucher, papéis, LGPD")
+rc, out = rodar("pesquisa_acervo", f"{tmp}/pesquisa_acervo.db")
+if rc != 0: ok(False, f"teste pesquisa_acervo não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Pesquisa do acervo: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 24, "Pesquisa do acervo: todas as verificações rodaram")
 print("Pesquisa de público: resumo diário e alerta de nota baixa por e-mail (envio falso, sem dado pessoal)")
 rc, out = rodar("pesquisa_avisos", f"{tmp}/pesquisa_avisos.db")
 if rc != 0: ok(False, f"teste pesquisa_avisos não rodou -> {out[-1500:]}")

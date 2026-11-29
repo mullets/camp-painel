@@ -233,8 +233,10 @@ def enviar_email(con, cod: dict, camp: dict | None = None, wp=None) -> dict:
 
 
 # ---------------------------------------------------------------- pesquisa de visita (interface usada pela pesquisa)
-def _campanha_pesquisa(con) -> dict | None:
-    slug = _cfg(con, "vouchers.campanha_pesquisa", "pesquisa-visita-jm")
+def _campanha_pesquisa(con, tipo: str = "visita") -> dict | None:
+    """Campanha da pesquisa: visita (vouchers.campanha_pesquisa) ou acervo online (vouchers.campanha_pesquisa_acervo, CAMP-PESQUISA-ACERVO)."""
+    slug = (_cfg(con, "vouchers.campanha_pesquisa_acervo", "pesquisa-acervo-online") if tipo == "acervo"
+            else _cfg(con, "vouchers.campanha_pesquisa", "pesquisa-visita-jm"))
     try:
         r = con.execute("SELECT * FROM voucher_campanha WHERE slug=?", (slug,)).fetchone()
     except Exception:  # noqa: BLE001  (banco sem a migração 271)
@@ -242,28 +244,29 @@ def _campanha_pesquisa(con) -> dict | None:
     return dict(r) if r and int(r["ativa"]) else None
 
 
-def oferta_pesquisa(con) -> dict | None:
+def oferta_pesquisa(con, tipo: str = "visita") -> dict | None:
     """O que o convite da pesquisa anuncia: {pct, validade_meses} (validade_meses None = sem prazo em dias). None se a campanha da pesquisa
-    não está ativa (aí o convite não promete nada)."""
-    c = _campanha_pesquisa(con)
+    não está ativa (aí o convite não promete nada). tipo = visita | acervo."""
+    c = _campanha_pesquisa(con, tipo)
     if not c:
         return None
     d = c.get("dias_validade")
     return {"pct": int(c["pct"]), "validade_meses": max(1, round(int(d) / 30)) if d else None}
 
 
-def recompensar_pesquisa(con, convite: str, email: str | None, nome: str | None = None, teste: bool = False, wp=None) -> dict:
+def recompensar_pesquisa(con, convite: str, email: str | None, nome: str | None = None, teste: bool = False, wp=None, tipo: str = "visita") -> dict:
     """Uma resposta VÁLIDA da pesquisa, com convite: emite UM código (por convite) da campanha da pesquisa e pede ao site o e-mail TR37.
     Sem convite, resposta de teste, campanha desligada ou sem e-mail: nada. Idempotente. Faz commit."""
     if teste or not (convite or "").strip():
         return {"emitido": False, "motivo": "resposta de teste ou sem convite"}
-    camp = _campanha_pesquisa(con)
+    camp = _campanha_pesquisa(con, tipo)
     if not camp:
         return {"emitido": False, "motivo": "campanha da pesquisa desligada"}
     if not (email or "").strip():
         return {"emitido": False, "motivo": "convite sem e-mail"}
     try:
-        cod = emitir(con, camp, email, nome, origem="pesquisa", origem_ref=f"pesquisa:{convite.strip()}", por="pesquisa de visita")
+        cod = emitir(con, camp, email, nome, origem="pesquisa", origem_ref=f"pesquisa:{convite.strip()}",
+                     por="pesquisa do acervo online" if tipo == "acervo" else "pesquisa de visita")
     except LimitePessoa as e:
         con.commit()
         return {"emitido": False, "motivo": str(e)}
@@ -284,6 +287,18 @@ def recompensar_resposta(con, convite: str, ingresso_id, wp=None) -> dict:
     if not r or (r["anonimizado"] if "anonimizado" in r.keys() else 0):
         return {"emitido": False, "motivo": "ingresso sem comprador"}
     return recompensar_pesquisa(con, convite, r["email"], r["nome"], wp=wp)
+
+
+def recompensar_acervo(con, convite: str, uso_id, wp=None) -> dict:
+    """CAMP-PESQUISA-ACERVO: resposta válida da pesquisa do acervo online com convite → código da campanha do acervo. E-mail e nome
+    vêm do download (uso_download); anonimizado ou apagado: nada. Idempotente por convite."""
+    try:
+        r = con.execute("SELECT nome, email, anonimizada, apagada FROM uso_download WHERE id=?", (int(uso_id),)).fetchone()
+    except Exception:  # noqa: BLE001
+        r = None
+    if not r or r["anonimizada"] or r["apagada"] or not (r["email"] or "").strip():
+        return {"emitido": False, "motivo": "download sem e-mail"}
+    return recompensar_pesquisa(con, convite, r["email"], r["nome"], wp=wp, tipo="acervo")
 
 
 # ---------------------------------------------------------------- cobrança avulsa (contrato 1.41): a equipe aplica um código ao criar
@@ -485,6 +500,7 @@ def listar(u: dict = Depends(auth.exige("admin"))) -> dict:
         tot["desconto_concedido"] = round(sum(c["desconto_concedido"] for c in camps), 2)
         return {"campanhas": camps, "totais": tot, "onde": ONDE, "modelo_email": "TR37 · Voucher de desconto (E-mails → Modelos do Sender)",
                 "campanha_pesquisa": _cfg(con, "vouchers.campanha_pesquisa", "pesquisa-visita-jm"),
+                "campanha_pesquisa_acervo": _cfg(con, "vouchers.campanha_pesquisa_acervo", "pesquisa-acervo-online"),
                 "site": {"ultima_sinc": _estado(con, "ultima_sinc"), "erro": _estado(con, "ultimo_erro"),
                          "pendentes": con.execute("SELECT COUNT(*) FROM voucher_codigo WHERE enviado_site=0").fetchone()[0]}}
     finally:
