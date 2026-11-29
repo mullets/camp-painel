@@ -95,6 +95,7 @@ MODOS_RAPIDOS |= {"financeiro_saidas_mp"}   # CAMP-FIN-CONSERTOS 24/11/2026: sa�
 MODOS_RAPIDOS |= {"financeiro_mp_livro"}   # CAMP-FIN 24/11/2026: o livro da conta (relatório de liberações + Extrato, com sinal) decide entrada/saída; VINDI −1.707,34; −472,24 exato; liberações não são receita nova (linha própria)
 MODOS_RAPIDOS |= {"financeiro_comprovante_saidas"}   # CAMP-FIN 24/11/2026: prévia do PDF (SAMEORIGIN), tirar/trocar comprovante, título da saída, compra só da busca payer.id, fontes das saídas (linha própria)
 MODOS_RAPIDOS |= {"financeiro_mp_saida_sem_direcao"}   # CAMP-FIN 24/11/2026: Pix pago a empresa, Pix enviado e cartão SEM direção entravam como receita (contrato 1.36; linha própria)
+MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guiada (fases, próximo passo, guia da fase, captação, campos na página; linha própria)
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
@@ -21826,6 +21827,104 @@ def filho(modo):
             and all(len(desp(r_)) == 1 for r_ in ("B33MMZEM0GVXCMCKZ", "190892406292", "55500001", "55500002", "189801616943", "190000000006")))
         for l in res: print(l)
 
+    elif modo == "projetos_camp_guiado":
+        # CAMP-PROJ guiado (28/11/2026). Rafael: "melhore muito o UX e UI, nunca fizemos um projeto e precisamos de toda facilidade possível
+        # para fazer". Prova: migração 269; o guia (docs/rouanet/guia-fases.json) carrega e não inventa regra (itens com regra mandam conferir);
+        # fases pela situação e pela coluna fase; o próximo passo sai dos dados (prazo de captação vazio → preencher; sem patrocinador → registrar
+        # o primeiro; tarefa atrasada vem antes); campo salvo direto da página; captação soma lista + patrocínios ligados + entradas sem contar duas
+        # vezes; guia marcado e "virar tarefa"; links da norma; só admin.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()
+        import json as _j
+        from datetime import date as _date, timedelta as _td
+        from fastapi.testclient import TestClient
+        from app import auth, financeiro as fi, projetos_camp as pcm, projetos_camp_guia as pg
+        from app.main import app
+        fi._HOJE = _date(2026, 11, 28)
+        D = lambda n: (fi._HOJE + _td(days=n)).isoformat()
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        ver("migração 269: fase, guia marcado e lista da captação", "fase" in pcm._colunas(c, "projeto_camp") and pcm._tem(c, "projeto_camp_guia") and pcm._tem(c, "projeto_camp_captacao"))
+        g = pg.carregar_guia()
+        ks = [f["chave"] for f in g["fases"]]
+        itens = [it for f in g["fases"] for it in f["itens"]]
+        ver("guia carregado: 6 fases na ordem, chaves únicas", ks == ["proposta", "admissibilidade", "captacao", "execucao", "prestacao", "encerrado"]
+            and len({it["chave"] for it in itens}) == len(itens) and len(itens) >= 20, ks)
+        import re as _re
+        regra = [it for it in itens if _re.search(r"\d+\s*%|\bdias?\b", it["titulo"] + " " + it.get("explicacao", ""))]
+        ver("o guia não crava percentual nem prazo em dias (manda conferir na norma)", not [it for it in regra if "30 dias" not in it.get("explicacao", "")], [it["chave"] for it in regra])
+        ver("itens que dependem de regra marcados 'confira'", all(next(it for it in itens if it["chave"] == k).get("confira") for k in ("cap_liberacao", "cap_recibo", "exe_remanejamento", "pre_envio")))
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        def cli(e):
+            x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": e, "senha": "senha-longa-12345"}); return x
+        A, O = cli("adm@camp.arq.br"), cli("op@camp.arq.br")
+        r = A.post("/api/projetos-camp/semear-rouanet", json={"aplicar": True}).json(); pid = r.get("projeto_id")
+        d = A.get(f"/api/projetos-camp/{pid}").json()
+        ver("PRONAC em captação: fase Captação, Proposta e Admissibilidade feitas", d["fases"]["atual"] == "captacao" and [x["estado"] for x in d["fases"]["lista"]][:3] == ["feita", "feita", "atual"]
+            and d["fases"]["proxima"]["chave"] == "execucao", d["fases"])
+        P = d["proximos"]
+        ver("próximo passo: preencher o prazo de captação (campo editável na página)", P and P[0]["acao"] == {"tipo": "campo", "alvo": "prazo_captacao", "rotulo": "Preencher agora"}, P[:2])
+        ver("depois: registrar o primeiro patrocinador em potencial", any(x["acao"]["tipo"] == "captacao_novo" for x in P[:4]), [x["titulo"] for x in P[:4]])
+        ver("campos têm dica de onde achar", "SALIC" in d["campos_info"]["prazo_captacao"]["dica"] and d["campo_de_falta"]["Prazo de captação"] == "prazo_captacao")
+        C = d["captacao"]
+        ver("captação: meta = valor da proposta (ou orçamento), nada captado, sem prazo", C["meta"] == 163475.31 and C["captado"] == 0 and C["dias"] is None and C["potenciais"] == 0, C)
+        ver("operador não marca o guia nem a captação (403)", O.put(f"/api/projetos-camp/{pid}/guia/cap_lista", json={"situacao": "feita"}).status_code == 403
+            and O.post(f"/api/projetos-camp/{pid}/captacao", json={"empresa": "X"}).status_code == 403)
+        d = A.put(f"/api/projetos-camp/{pid}", json={"prazo_captacao": D(20)}).json()
+        ver("campo salvo direto da página: prazo de captação; o próximo passo muda e o item do guia fica feito sozinho", d["projeto"]["prazo_captacao"] == D(20)
+            and d["captacao"]["dias"] == 20 and d["proximos"][0]["acao"]["tipo"] != "campo"
+            and next(i for f in d["guia"]["fases"] for i in f["itens"] if i["chave"] == "cap_prazo")["situacao"] == "feita", d["proximos"][:1])
+        ver("prazo de captação em 20 dias vira o primeiro passo, levando à captação", d["proximos"][0]["chave"].startswith("prazo-") and d["proximos"][0]["acao"]["alvo"] == "pc-captacao", d["proximos"][0])
+        ver("sem passos repetidos (campo e item do guia iguais não aparecem duas vezes)", len({x["titulo"] for x in d["proximos"]}) == len(d["proximos"])
+            and not any(x["chave"] == "guia-cap_prazo" for x in d["proximos"]), [x["titulo"] for x in d["proximos"]])
+        bad = A.post(f"/api/projetos-camp/{pid}/captacao", json={"empresa": "  "})
+        ver("patrocinador sem nome: 400", bad.status_code == 400)
+        d = A.post(f"/api/projetos-camp/{pid}/captacao", json={"empresa": "Empresa Exemplo Ltda", "valor_previsto": 50000, "proximo_passo": "enviar a apresentação", "proximo_em": D(3)}).json()
+        cid = d["captacao"]["lista"][0]["id"]
+        ver("patrocinador em potencial: entra na lista; o próximo contato em 3 dias aparece nos próximos passos; item 'lista' feito", d["captacao"]["potenciais"] == 1
+            and any(x["chave"] == f"captacao-{cid}" for x in d["proximos"]) and next(i for f in d["guia"]["fases"] for i in f["itens"] if i["chave"] == "cap_lista")["situacao"] == "feita")
+        d = A.put(f"/api/projetos-camp/{pid}/captacao/{cid}", json={"situacao": "em_conversa"}).json()
+        ver("em conversa: soma em 'em conversa', não no captado", d["captacao"]["em_conversa"] == 50000 and d["captacao"]["captado"] == 0)
+        d = A.put(f"/api/projetos-camp/{pid}/captacao/{cid}", json={"situacao": "confirmado", "valor_confirmado": 40000}).json()
+        ver("confirmado: R$ 40.000 a receber", d["captacao"]["confirmado"] == 40000 and d["captacao"]["captado"] == 0)
+        d = A.put(f"/api/projetos-camp/{pid}/captacao/{cid}", json={"situacao": "recebido"}).json()
+        ver("recebido sem valor: usa o confirmado; captado R$ 40.000 (24,47% da meta)", d["captacao"]["captado"] == 40000 and d["captacao"]["confirmado"] == 0
+            and abs(d["captacao"]["pct"] - 40000 / 163475.31) < 1e-3, d["captacao"])
+        A.post(f"/api/projetos-camp/{pid}/receitas", json={"data": D(0), "valor": 10000, "origem": "Aporte de pessoa física"})
+        c.execute("INSERT INTO patrocinio (site_id, empresa, etapa, valor_anual, valor_pago, projeto_camp_id) VALUES (901, 'Outra Empresa', 'pago', 5000, 5000, ?)", (pid,)); c.commit()
+        c.execute("UPDATE projeto_camp_captacao SET patrocinio_site_id=901 WHERE id=?", (cid,)); c.commit()
+        d = A.get(f"/api/projetos-camp/{pid}").json()
+        ver("captado = lista + patrocínios ligados + entradas, sem contar duas vezes o que virou patrocínio", d["captacao"]["captado"] == 15000
+            and d["captacao"]["partes"] == {"lista": 0, "patrocinios": 5000, "entradas": 10000}, d["captacao"]["partes"])
+        c.execute("UPDATE projeto_camp_captacao SET patrocinio_site_id=NULL WHERE id=?", (cid,)); c.commit()
+        d = A.put(f"/api/projetos-camp/{pid}/guia/cap_apresentacao", json={"criar_tarefa": True}).json()
+        it = next(i for f in d["guia"]["fases"] for i in f["itens"] if i["chave"] == "cap_apresentacao")
+        ver("'virar tarefa': cria a tarefa no cronograma uma vez", it["tarefa_id"] and any(t["o_que"].startswith("Preparar a apresentação") for t in d["tarefas"]))
+        A.put(f"/api/projetos-camp/{pid}/guia/cap_apresentacao", json={"criar_tarefa": True})
+        ver("de novo: não duplica a tarefa", c.execute("SELECT COUNT(*) FROM projeto_camp_tarefa WHERE projeto_id=? AND o_que LIKE 'Preparar a apresentação%'", (pid,)).fetchone()[0] == 1)
+        d = A.put(f"/api/projetos-camp/{pid}/guia/cap_liberacao", json={"situacao": "nao_se_aplica"}).json()
+        ver("marcar 'não se aplica' fica e conta como resolvido", next(i for f in d["guia"]["fases"] for i in f["itens"] if i["chave"] == "cap_liberacao")["situacao"] == "nao_se_aplica"
+            and any("Guia da fase" in h["texto"] for h in d["historico"]))
+        ver("item do guia que não existe: 404; situação inválida: 400", A.put(f"/api/projetos-camp/{pid}/guia/nao_existe", json={"situacao": "feita"}).status_code == 404
+            and A.put(f"/api/projetos-camp/{pid}/guia/cap_lista", json={"situacao": "talvez"}).status_code == 400)
+        c.execute("INSERT INTO projeto_camp_tarefa (projeto_id, o_que, prazo, situacao) VALUES (?,?,?,?)", (pid, "Ligar para a gráfica", D(-2), "a_fazer")); c.commit()
+        d = A.get(f"/api/projetos-camp/{pid}").json()
+        ver("tarefa atrasada passa a ser o próximo passo", d["proximos"][0]["titulo"] == "Resolver: Ligar para a gráfica" and d["proximos"][0]["acao"]["tipo"] == "tarefa", d["proximos"][0])
+        d = A.put(f"/api/projetos-camp/{pid}", json={"fase": "execucao"}).json()
+        ver("passar de fase: Execução (situação acompanha); o guia da execução vira o atual; 'início da execução' entra nos passos", d["fases"]["atual"] == "execucao"
+            and d["projeto"]["situacao"] == "execucao" and next(f for f in d["guia"]["fases"] if f["atual"])["chave"] == "execucao"
+            and any(x["acao"] == {"tipo": "campo", "alvo": "inicio_execucao", "rotulo": "Preencher agora"} for x in d["proximos"]), [x["titulo"] for x in d["proximos"][:4]])
+        ver("fase inválida: 400", A.put(f"/api/projetos-camp/{pid}", json={"fase": "qualquer"}).status_code == 400)
+        d = A.put(f"/api/projetos-camp/{pid}", json={"situacao": "captacao"}).json()
+        ver("mudar a situação em Editar dados: a fase volta a seguir a situação", d["fases"]["atual"] == "captacao")
+        ver("links: só http/https; salvos", A.put("/api/projetos-camp/links", json={"norma": "ftp://x"}).status_code == 400
+            and A.put("/api/projetos-camp/links", json={"norma": "https://exemplo.gov.br/in"}).json()["norma"] == "https://exemplo.gov.br/in"
+            and A.get(f"/api/projetos-camp/{pid}").json()["links"]["norma"] == "https://exemplo.gov.br/in")
+        d = A.delete(f"/api/projetos-camp/{pid}/captacao/{cid}").json()
+        ver("tirar da lista: sai e fica no histórico", d["captacao"]["potenciais"] == 0 and any("tirado da lista" in h["texto"] for h in d["historico"]))
+        for l in res: print(l)
+
     elif modo == "projetos_camp":
         # CAMP-PROJ (24/11/2026). Rafael: "vamos ter uma área de projetos no sistema, interligados aos outros módulos dele, que vai ter os
         # objetivos e prazos, e precisa sempre me avisar tudo." Projetos da CAMP (Rouanet/edital/patrocínio/interno). Prova: migração 259
@@ -26889,6 +26988,15 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Financeiro · comprovante e saídas: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 17, "Financeiro · comprovante e saídas: todas as verificações rodaram")
+
+print("Projetos da CAMP guiado: fases, próximo passo, guia da fase, captação e campos na própria página")
+rc, out = rodar("projetos_camp_guiado", f"{tmp}/projetos_camp_guiado.db")
+if rc != 0: ok(False, f"teste projetos_camp_guiado não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Projetos guiado: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 25, "Projetos guiado: todas as verificações rodaram")
 
 print("Projetos da CAMP: PRONAC a partir do Financeiro (simular), avisos, mudanças, Home, orçamento, documentos, e-mail diário")
 rc, out = rodar("projetos_camp", f"{tmp}/projetos_camp.db")
