@@ -53,6 +53,7 @@ MODOS_RAPIDOS |= {"financeiro_despesas"}   # CAMP-FIN 24/11/2026: despesas (rela
 MODOS_RAPIDOS |= {"financeiro_receitas"}   # CAMP-FIN 24/11/2026: Financeiro, receitas para o contador + conta do Mercado Pago pelo site (site e Mercado Pago falsos; contrato 1.33; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_painel"}   # CAMP-PAT-EMPRESA 23/11/2026: patrocínio de empresas do site, etapas, pagamento (site falso; contrato 1.31)
 MODOS_RAPIDOS |= {"doacoes_acervo_painel"}   # CAMP-DOA-ACERVO 20/11/2026: intenções de doação de acervo do site, etapas (site falso; contrato 1.20)
+MODOS_RAPIDOS |= {"vouchers"}   # CAMP-VOUCHER 29/11/2026: vouchers de desconto (campanhas, códigos de uso único, recompensa da pesquisa, e-mail TR37 pelo site; site falso; contrato 1.40; linha própria)
 MODOS_RAPIDOS |= {"cobranca_avulsa"}   # CAMP-COB 19/11/2026: cobranças avulsas pelo Mercado Pago (site falso; contrato 1.19; linha própria)
 MODOS_RAPIDOS |= {"emails_site"}   # CAMP-SENDER 20/11/2026: E-mails do site — todos os modelos TR, IDs, teste (site falso; contrato 1.23; linha própria)
 MODOS_RAPIDOS |= {"doacoes_contrato"}   # CAMP-DOA-CONTRATO/AVISOS 20/11/2026: contrato para assinatura (TR30) + cobrança (TR27) separados, aviso de etapa (TR31) (site falso; contrato 1.25; linha própria)
@@ -24252,6 +24253,136 @@ def filho(modo):
         ver("site sem senha configurada: a tela abre com a frase do erro", r.status_code == 200 and d["site"] == "erro" and "Application Password" in d["aviso"])
         ver("o token nunca apareceu em nenhuma resposta guardada", "SEGREDO-SND" not in _j.dumps(res))
         for l in res: print(l)
+    elif modo == "vouchers":
+        # CAMP-VOUCHER 29/11/2026 · Vouchers de desconto (contrato 1.40; site FALSO, nenhum e-mail sai): campanha da pesquisa semeada
+        # desligada (7%, 180 dias, não acumula), códigos Crockford únicos de 40 bits, hash igual ao do site, limite por pessoa, validade,
+        # envio ao site só do hash, leitura do uso, cancelar reenvia, recompensa da pesquisa uma vez por convite (oferta_pesquisa,
+        # recompensar_resposta), e-mail TR37 pedido ao site com as 7 variáveis, sem o modelo = código emitido e a frase, papéis, CSV, LGPD.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import hashlib as _h, re as _re
+        from fastapi.testclient import TestClient
+        from app import auth, vouchers as vc, lgpd, emails_enviados
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        camp = dict(c.execute("SELECT * FROM voucher_campanha WHERE slug='pesquisa-visita-jm'").fetchone() or {})
+        ver("migração 275: campanha da pesquisa 7%, 180 dias, 1 por pessoa, não acumula, DESLIGADA", (camp.get("pct"), camp.get("dias_validade"), camp.get("limite_pessoa"), camp.get("acumula"), camp.get("ativa"), camp.get("vale")) == (7, 180, 1, 0, 0, "ingressos")
+            and camp.get("motivo_email") == "por responder a pesquisa da visita à Residência João Marino", camp)
+        ver("migração 275: configurações (campanha da pesquisa, link das atividades, ritmo) e nenhuma sensível",
+            {r[0]: (r[1], r[2]) for r in c.execute("SELECT chave, valor, sensivel FROM configuracao WHERE chave LIKE 'vouchers.%'")} == {"vouchers.campanha_pesquisa": ("pesquisa-visita-jm", 0), "vouchers.link_atividades": ("https://camp.arq.br/", 0), "vouchers.coleta_min": ("10", 0)})
+        # ---- códigos
+        cods = [vc.gerar_codigo("CAMP") for _ in range(3000)]
+        ver("código CAMP-XXXX-XXXX só com Crockford (sem I, L, O, U)", all(_re.fullmatch(r"CAMP-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}", k) for k in cods), cods[:3])
+        ver("3.000 códigos sem repetição (40 bits)", len(set(cods)) == 3000)
+        ver("normalizar: minúsculas, espaços, hífens, O→0, I/L→1 (igual ao site)", vc.normalizar(" camp-ab1o-il2z ") == "CAMPAB10112Z" and vc.hash_codigo("camp ab1o il2z") == vc.hash_codigo("CAMP-AB10-1L2Z"))
+        ver("hash = sha256('camp-voucher|' + normalizado), a mesma conta do site", vc.hash_codigo("CAMP-ABCD-EFGH") == _h.sha256(b"camp-voucher|CAMPABCDEFGH").hexdigest())
+        ver("validade: 180 dias depois de emitido; com fim da campanha antes, vale o fim", vc.valido_ate({"dias_validade": 180}, vc.date(2026, 11, 29)) == "2027-05-28" and vc.valido_ate({"dias_validade": 180, "fim": "2027-01-31"}, vc.date(2026, 11, 29)) == "2027-01-31" and vc.valido_ate({}, vc.date(2026, 11, 29)) is None)
+        ver("situação: emitido com validade passada aparece como expirado", vc.situacao_efetiva({"situacao": "emitido", "valido_ate": "2026-01-01"}) == "expirado" and vc.situacao_efetiva({"situacao": "usado", "valido_ate": "2026-01-01"}) == "usado")
+        ver("e-mail mascarado", vc.mascarar_email("bia@x.com") == "b***@x.com")
+        # ---- site falso
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados if dados is not None else {}
+            def json(s): return s._d
+        chamadas, SITE = [], {}
+        class H:
+            def get(s, path, params=None):
+                chamadas.append(("GET", path, dict(params or {}))); r = SITE.get(("GET", path), Resp(404, {"code": "rest_no_route"})); return r(params) if callable(r) else r
+            def post(s, path, json=None):
+                chamadas.append(("POST", path, json)); r = SITE.get(("POST", path), Resp(404, {"code": "rest_no_route"})); return r(json) if callable(r) else r
+        class WPF:
+            def __init__(s): s.h = H()
+        vc._wp = lambda: WPF()
+        # ---- pesquisa com a campanha desligada
+        ver("oferta_pesquisa: campanha desligada = None (o convite não promete nada)", vc.oferta_pesquisa(c) is None)
+        c.execute("INSERT INTO ingresso (site_id, nome, email) VALUES (901, 'Bia Souza', 'bia@x.com')"); c.commit()
+        r0 = vc.recompensar_resposta(c, "conv-1", 901)
+        ver("campanha desligada: resposta não ganha código", not r0["emitido"] and c.execute("SELECT COUNT(*) FROM voucher_codigo").fetchone()[0] == 0, r0)
+        # ---- papéis e tela
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        x0 = TestClient(app, raise_server_exceptions=False)
+        ver("sem login: 401", x0.get("/api/vouchers").status_code == 401)
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("operador não vê, não cria, não emite, não cancela, não exporta (403)", all(r_.status_code == 403 for r_ in (op.get("/api/vouchers"), op.post("/api/vouchers", json={}), op.post(f"/api/vouchers/{camp['id']}/emitir", json={}), op.post("/api/vouchers/codigos/1/cancelar"), op.get("/api/vouchers/exportar.csv"))))
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        L = x.get("/api/vouchers").json()
+        ver("tela: campanha da pesquisa listada com o motivo, totais zerados e o modelo TR37", any(k["slug"] == "pesquisa-visita-jm" and "pesquisa" in k["motivo"] for k in L["campanhas"]) and L["totais"]["emitidos"] == 0 and "TR37" in L["modelo_email"], L.get("totais"))
+        ver("validação: % fora de 1–100, onde vale desconhecido, fim antes do início (4xx)", all(x.post("/api/vouchers", json=dict({"nome": "Teste", "pct": 10}, **k)).status_code in (400, 422) for k in ({"pct": 0}, {"pct": 101}, {"vale": "x"}, {"inicio": "2027-02-01", "fim": "2027-01-01"})))
+        CJ = {"nome": "Resposta à pesquisa — visita Residência João Marino", "motivo": camp["motivo"], "motivo_email": camp["motivo_email"], "pct": 7, "vale": "ingressos", "dias_validade": 180, "limite_pessoa": 1, "prefixo": "CAMP", "acumula": False, "ativa": True}
+        r_ = x.put(f"/api/vouchers/{camp['id']}", json=CJ)
+        ver("ligar a campanha da pesquisa pela tela", r_.status_code == 200 and r_.json()["ativa"] == 1, r_.text[:200])
+        ver("oferta_pesquisa: {pct: 7, validade_meses: 6}", vc.oferta_pesquisa(c) == {"pct": 7, "validade_meses": 6}, vc.oferta_pesquisa(c))
+        # ---- recompensa: sem o modelo TR37 no site
+        SITE[("POST", vc.ROTA)] = lambda j: Resp(200, {"ok": True, "gravados": len(j["codigos"]), "erros": [], "total": 1})
+        SITE[("POST", vc.ROTA + "/email")] = Resp(409, {"code": "camp_sender_sem_template", "message": "Falta o template TR37 (Voucher de desconto) do Sender no site. Nada foi enviado.", "data": {"status": 409, "template": "TR37"}})
+        chamadas.clear()
+        r1 = vc.recompensar_resposta(c, "conv-1", 901)
+        k1 = dict(c.execute("SELECT * FROM voucher_codigo WHERE origem_ref='pesquisa:conv-1'").fetchone() or {})
+        ver("resposta válida com convite: emite UM código da campanha, para o e-mail do ingresso, 180 dias", r1["emitido"] and k1.get("email") == "bia@x.com" and k1.get("origem") == "pesquisa"
+            and k1.get("valido_ate") == (vc._hoje() + vc.timedelta(days=180)).isoformat(), (r1, k1.get("valido_ate")))
+        push = [ch for ch in chamadas if ch[1] == vc.ROTA]
+        it = (push[0][2]["codigos"][0] if push else {})
+        ver("ao site vai só o hash (nunca o código nem o e-mail), com %, onde vale e fim do dia da validade", push and it.get("hash") == vc.hash_codigo(k1["codigo"]) and it.get("final") == k1["codigo"][-4:] and it.get("pct") == 7 and it.get("acumula") == 0
+            and k1["codigo"] not in str(push) and "bia@" not in str(push) and it.get("fim") == vc._ts_fim(k1["valido_ate"]), it)
+        em = [ch for ch in chamadas if ch[1] == vc.ROTA + "/email"]
+        V = (em[0][2] if em else {}).get("variaveis") or {}
+        ver("e-mail TR37 pedido ao site com as 7 variáveis (nome, codigo, desconto, validade, onde_vale, motivo, link_atividades)", em and sorted(V) == sorted(["nome", "codigo", "desconto", "validade", "onde_vale", "motivo", "link_atividades"])
+            and V["nome"] == "Bia" and V["codigo"] == k1["codigo"] and V["desconto"] == "7%" and _re.fullmatch(r"\d\d/\d\d/\d{4}", V["validade"]) and V["motivo"] == camp["motivo_email"] and V["link_atividades"] == "https://camp.arq.br/" and em[0][2]["para"] == "bia@x.com", V)
+        ver("sem o modelo TR37: o código fica emitido e a linha diz o que falta", "TR37" in (k1.get("email_erro") or "") and "Modelos do Sender" in k1["email_erro"] and not k1.get("email_enviado_em") and k1.get("situacao") == "emitido", k1.get("email_erro"))
+        r2 = vc.recompensar_resposta(c, "conv-1", 901)
+        ver("o mesmo convite não ganha outro código (idempotente)", not r2["emitido"] and c.execute("SELECT COUNT(*) FROM voucher_codigo").fetchone()[0] == 1, r2)
+        ver("sem convite ou resposta de teste: nada", not vc.recompensar_pesquisa(c, "", "x@x.com")["emitido"] and not vc.recompensar_pesquisa(c, "conv-9", "x@x.com", teste=True)["emitido"] and c.execute("SELECT COUNT(*) FROM voucher_codigo").fetchone()[0] == 1)
+        r3 = vc.recompensar_pesquisa(c, "conv-2", "BIA@x.com", "Bia")
+        ver("limite por pessoa: o mesmo e-mail em outro convite não ganha o segundo", not r3["emitido"] and "limite" in r3["motivo"] and "bia@x.com" not in r3["motivo"], r3)
+        # reenviar com o modelo
+        SITE[("POST", vc.ROTA + "/email")] = Resp(200, {"ok": True, "enviado": True, "template": "TR37", "modelo": "voucher_desconto", "sender": {"id": "em-37", "status": "enviado"}})
+        r_ = x.post(f"/api/vouchers/codigos/{k1['id']}/reenviar-email")
+        k1b = dict(c.execute("SELECT * FROM voucher_codigo WHERE id=?", (k1["id"],)).fetchone())
+        ver("com o modelo TR37: reenviar manda e limpa o erro", r_.status_code == 200 and r_.json().get("ok") and k1b["email_enviado_em"] and not k1b["email_erro"] and k1b["email_sender_id"] == "em-37", (r_.text[:200], k1b.get("email_erro")))
+        lin = [l_ for l_ in emails_enviados.todas(c) if l_["fonte"] == "voucher"]
+        ver("E-mails enviados: TR37 Voucher de desconto, origem Vouchers", lin and lin[0]["template"] == "TR37" and lin[0]["situacao"] == "enviado" and lin[0]["origem"] == "vouchers", lin[:1])
+        # ---- emitir manual, códigos, cancelar
+        r_ = x.post(f"/api/vouchers/{camp['id']}/emitir", json={"quantidade": 3})
+        ver("emitir 3 sem e-mail pela tela", r_.status_code == 200 and len(r_.json()["codigos"]) == 3 and len(set(r_.json()["codigos"])) == 3, r_.text[:200])
+        ver("com e-mail: um de cada vez; e-mail inválido 400", x.post(f"/api/vouchers/{camp['id']}/emitir", json={"quantidade": 2, "email": "a@b.com"}).status_code == 400 and x.post(f"/api/vouchers/{camp['id']}/emitir", json={"email": "nao-email"}).status_code == 400)
+        ver("limite por pessoa também na tela (409)", x.post(f"/api/vouchers/{camp['id']}/emitir", json={"email": "bia@x.com"}).status_code == 409)
+        K = x.get(f"/api/vouchers/{camp['id']}/codigos").json()
+        ver("lista de códigos: e-mail mascarado, situação, validade", len(K["codigos"]) == 4 and any(k["para"] == "b***@x.com" for k in K["codigos"]) and "bia@x.com" not in str(K) and K["campanha"]["emitidos"] == 4, K["campanha"])
+        alvo = [k for k in K["codigos"] if k["origem"] == "manual"][0]
+        c.execute("UPDATE voucher_codigo SET enviado_site=1"); c.commit()
+        r_ = x.post(f"/api/vouchers/codigos/{alvo['id']}/cancelar")
+        ver("cancelar: situação cancelado e volta a ir ao site (enviado_site=0)", r_.status_code == 200 and tuple(c.execute("SELECT situacao, enviado_site FROM voucher_codigo WHERE id=?", (alvo["id"],)).fetchone()) == ("cancelado", 0))
+        # ---- sincronizar: push + uso
+        chamadas.clear()
+        SITE[("GET", vc.ROTA + "/uso")] = Resp(200, {"itens": [{"hash": vc.hash_codigo(k1["codigo"]), "situacao": "usado", "ref": "CAMP-ING-701", "onde": "ingressos", "valor_desconto": 8.4, "em": "2026-12-01T15:00:00Z"},
+                                                             {"hash": vc.hash_codigo(alvo["codigo"]), "situacao": "usado", "ref": "x", "valor_desconto": 9, "em": "2026-12-01T15:00:00Z"}], "agora": "2026-12-01T16:00:00Z"})
+        s_ = x.post("/api/vouchers/sincronizar").json()
+        pushc = [ch for ch in chamadas if ch[0] == "POST" and ch[1] == vc.ROTA]
+        ver("sincronizar: manda o cancelado (cancelado=1) e lê o uso", s_.get("enviados") == 1 and pushc and pushc[0][2]["codigos"][0]["cancelado"] == 1 and s_.get("usos") >= 1, s_)
+        u_ = tuple(c.execute("SELECT situacao, usado_ref, valor_desconto FROM voucher_codigo WHERE id=?", (k1["id"],)).fetchone())
+        ver("uso lido: usado, compra e R$ do desconto", u_ == ("usado", "CAMP-ING-701", 8.4), u_)
+        ver("cancelado no painel não volta a 'usado' pelo site", c.execute("SELECT situacao FROM voucher_codigo WHERE id=?", (alvo["id"],)).fetchone()[0] == "cancelado")
+        ver("a próxima leitura pede desde o 'agora' do site", c.execute("SELECT valor FROM voucher_estado WHERE chave='uso_desde'").fetchone()[0] == "2026-12-01T16:00:00Z")
+        ver("cancelar código usado: 409", x.post(f"/api/vouchers/codigos/{k1['id']}/cancelar").status_code == 409)
+        T = x.get("/api/vouchers").json()["totais"]
+        ver("totais: emitidos, usados, cancelados e R$ concedido", (T["emitidos"], T["usados"], T["cancelados"], T["desconto_concedido"]) == (4, 1, 1, 8.4), T)
+        csv_ = x.get(f"/api/vouchers/exportar.csv?campanha={camp['id']}")
+        ver("CSV: códigos, situação, e-mail mascarado, desconto com vírgula", csv_.status_code == 200 and k1["codigo"] in csv_.text and "b***@x.com" in csv_.text and "bia@x.com" not in csv_.text and "8,40" in csv_.text, csv_.text[:200])
+        # ---- site antigo
+        c.execute("UPDATE voucher_codigo SET enviado_site=0 WHERE id=?", (k1["id"],)); c.commit()
+        SITE.clear()
+        s2 = vc.sincronizar(c)
+        ver("site antigo (sem a rota): frase clara, nada quebra, fica pendente", "1.55.0" in (s2.get("erro") or "") and c.execute("SELECT enviado_site FROM voucher_codigo WHERE id=?", (k1["id"],)).fetchone()[0] == 0, s2)
+        ver("rodada nunca levanta e respeita o ritmo", isinstance(vc.rodada(), dict))
+        # ---- LGPD e log
+        out_ = lgpd.apagar_pessoa_local(c, "bia@x.com")
+        r9 = tuple(c.execute("SELECT email, nome, situacao, valor_desconto FROM voucher_codigo WHERE id=?", (k1["id"],)).fetchone())
+        ver("LGPD: apagar pessoa tira e-mail e nome do código; situação e desconto ficam", out_.get("voucher", 0) >= 1 and r9 == (None, None, "usado", 8.4), (out_, r9))
+        from app.log_tecnico import LOG_FILE
+        log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
+        ver("log técnico sem e-mail, nome nem código", not any(t_ in log_ for t_ in ("bia@x.com", "Bia Souza", k1["codigo"])))
+        for l_ in res: print(l_)
     elif modo == "cobranca_avulsa":
         # CAMP-COB 19/11/2026 · Cobranças avulsas pelo Mercado Pago (contrato 1.19; site FALSO, nenhuma chamada real): criar → link do site,
         # o que aparece no extrato (título, external_reference, statement_descriptor), e-mail só pelo Sender (template faltando = não enviado),
@@ -27051,6 +27182,15 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"E-mails do site: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 25, "E-mails do site: todas as verificações rodaram")
+
+print("Vouchers de desconto: campanha da pesquisa (7%, 180 dias, desligada), códigos Crockford, hash do site, limite, validade, recompensa por convite, TR37, sincronizar, papéis, CSV, LGPD")
+rc, out = rodar("vouchers", f"{tmp}/vouchers.db")
+if rc != 0: ok(False, f"teste vouchers não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Vouchers: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 40, "Vouchers: todas as verificações rodaram")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S)"))
 sys.exit(1 if falhas else 0)

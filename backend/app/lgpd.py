@@ -152,8 +152,10 @@ def apagar_pessoa_local(con, email: str) -> dict:
     n_pat = patrocinios.anonimizar_por_email(con, em)
     from . import contas_fixas   # CAMP-FIN 24/11/2026: nome da pessoa nas contas fixas (salário) e nas despesas ligadas (os valores ficam)
     n_cf = contas_fixas.anonimizar_por_email(con, em)
+    from . import vouchers   # CAMP-VOUCHER 29/11/2026: para quem foi cada código de desconto (o código, a situação e o desconto ficam)
+    n_vch = vouchers.anonimizar_por_email(con, em)
     con.commit()
-    return {"uso_download": uso, "solicitacao": n_ped, "eventos": n_ev, "erro_relatado_por": erros, "inscricao": n_ins, "amigo": n_am, "lista_email": n_emkt, "email_enviado": n_em, "ingresso": n_ing, "ingresso_pessoa": n_ing_p, "cobranca_avulsa": n_cob, "doacao_acervo": n_doa, "patrocinio": n_pat, "conta_fixa": n_cf}
+    return {"uso_download": uso, "solicitacao": n_ped, "eventos": n_ev, "erro_relatado_por": erros, "inscricao": n_ins, "amigo": n_am, "lista_email": n_emkt, "email_enviado": n_em, "ingresso": n_ing, "ingresso_pessoa": n_ing_p, "cobranca_avulsa": n_cob, "doacao_acervo": n_doa, "patrocinio": n_pat, "conta_fixa": n_cf, "voucher": n_vch}
 
 
 def chamar_site(con, email: str) -> dict:

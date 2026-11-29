@@ -227,3 +227,12 @@ O painel não bloqueia a publicação só porque os direitos de um fundo estão 
   390 px além de não quebrar. Item aberto no painel lateral fica no endereço (#tela/<id>); um só estilo de cartão de números (o do
   Financeiro); grupo e linha de Problemas na mesma grade; "Situação do projeto" sem rolagem interna. Não autorizados (ficam como estão):
   aviso do QNAP em três lugares, "Como funciona esta página" aberta, blocos de pontos na Home e em Problemas.
+
+## 21. Vouchers de desconto (CAMP-VOUCHER, 29/11/2026, Rafael: "Quem responde [a pesquisa de visita] ganha desconto em alguma próxima atividade nossa… Pode ser 7%.")
+- Campanha **"Resposta à pesquisa — visita Residência João Marino"**: **7%**, cada código vale **6 meses (180 dias) depois de emitido**, **um por
+  pessoa**, **uso único**, **não acumula com o desconto de Amigo (vale o maior)**; nasce DESLIGADA (o Rafael liga na tela). Um código por convite
+  da pesquisa (resposta válida, nunca teste nem anônima). Rafael: "Deixe claro que se responde ganhará o voucher para usar."
+- O painel é o dono dos códigos; o site guarda só o hash. Código `PREFIXO-XXXX-XXXX` (Crockford, sem I/L/O/U; digitar O, I ou L funciona).
+- Hoje o site aplica o código só na compra de **ingressos**; "todas" fica para quando cursos e cobranças aceitarem código.
+- E-mail do código: **TR37 "Voucher de desconto"** (sai pelo site, pelo Sender). Assunto sugerido: "Seu código de 7% de desconto na CAMP".
+

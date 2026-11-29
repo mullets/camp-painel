@@ -42,7 +42,7 @@ REMOVIDO = "(removido)"
 CANAIS = {"sender": "Sender", "site": "E-mail simples do site", "smtp": "SMTP do painel"}
 ORIGENS = {"formulario": "Formulário do site", "visita": "Visita", "inscricao": "Inscrição", "amigos": "Amigos da CAMP",
            "entrega": "Entrega de material", "downloads": "Downloads (uso do acervo)", "alerta": "Alerta interno", "resumo": "Resumo do dia", "ingressos": "Ingressos",
-           "cobrancas": "Cobranças e doações", "financeiro": "Financeiro"}
+           "cobrancas": "Cobranças e doações", "financeiro": "Financeiro", "vouchers": "Vouchers de desconto"}
 SITUACOES = {"enviado": "Enviado", "falhou": "Falhou", "nao_sender": "Não saiu pelo Sender", "na_fila": "Na fila"}
 # chave do e-mail => (TR, nome). As do site são as de Camp_AAP_Sender::padroes(); as do painel, as daqui.
 MODELOS = {
@@ -61,6 +61,7 @@ MODELOS = {
     "cobranca_avulsa": ("TR27", "Cobrança avulsa"), "doacao_recebida": ("TR28", "Intenção de doação de acervo recebida"),
     "contrato_assinatura": ("TR30", "Contrato para assinatura"), "doacao_andamento": ("TR31", "Andamento da doação"),
     "nota_fiscal_pedido": ("", "Pedido de nota fiscal ao fornecedor"),
+    "voucher_desconto": ("TR37", "Voucher de desconto"),
 }
 TR_MODELO = {tr: k for k, (tr, _n) in MODELOS.items() if tr}   # cobrança avulsa antiga: o evento só tem "template"
 REGISTRO_ORIGEM = {"camp_solicitacao": "formulario", "camp_contato": "formulario", "camp_agendamento": "visita", "camp_inscricao": "inscricao",
@@ -335,6 +336,12 @@ def todas(con, desde: str = "", ate: str = "") -> list[dict]:
             out.append(_linha("nota", r["id"], r["criado_em"], r["para"], r["d_quem"], r["assunto"] or "", "nota_fiscal_pedido", "smtp", "financeiro",
                               "enviado" if r["situacao"] == "enviado" else "falhou", r["erro"], link="#financeiro", ligado=f"Despesa nº {r['despesa_id']}",
                               detalhe={"enviado_por": r["criado_por"], "texto": r["texto"] or ""}))
+    if "voucher_codigo" in t:   # CAMP-VOUCHER 29/11/2026: o código de desconto (TR37, sai pelo site via Sender, pedido pelo painel)
+        for r in con.execute("""SELECT c.*, k.nome AS k_nome FROM voucher_codigo c JOIN voucher_campanha k ON k.id=c.campanha_id
+                                WHERE (c.email_enviado_em IS NOT NULL OR c.email_erro IS NOT NULL) AND COALESCE(c.email_enviado_em, c.emitido_em) BETWEEN ? AND ?""", (d0, d1)):
+            out.append(_linha("voucher", r["id"], r["email_enviado_em"] or r["emitido_em"], r["email"], r["nome"], "", "voucher_desconto", "sender", "vouchers",
+                              "enviado" if r["email_enviado_em"] and not r["email_erro"] else "falhou", r["email_erro"], sender_id=r["email_sender_id"],
+                              link="#vouchers", ligado=f"Voucher · {r['k_nome']}", detalhe={"origem": r["origem"], "final": (r["codigo"] or "")[-4:]}))
     if "email_site" in t:
         for r in con.execute("SELECT * FROM email_site WHERE enviado_em BETWEEN ? AND ?", (d0, d1)):
             reg = r["registro"] or ""
