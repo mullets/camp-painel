@@ -143,6 +143,8 @@ def apagar_pessoa_local(con, email: str) -> dict:
     n_em += notas_fiscais.apagar_por_email(con, em)
     from . import pesquisa   # CAMP-PESQUISA 29/11/2026: o convite da pesquisa deixa de apontar para o ingresso (antes de anonimizar)
     n_pq = pesquisa.desligar_pessoa(con, em)
+    from . import pesquisa_acervo   # CAMP-PESQUISA-ACERVO: some o hash do e-mail dos convites do acervo
+    n_pq += pesquisa_acervo.desligar_pessoa(con, em)
     from . import ingressos   # CAMP-INGRESSOS 19/11/2026: compradores de ingresso (anonimiza; os valores ficam para a receita)
     n_ing = ingressos.anonimizar_por_email(con, em)
     n_ing_p = ingressos.anonimizar_pessoas_por_email(con, em)   # 20/11/2026: as pessoas de cada ingresso (contrato 1.24)

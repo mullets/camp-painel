@@ -81,6 +81,8 @@ from .cobrancas import router as rotas_cobrancas   # CAMP-COB 19/11/2026: cobran
 app.include_router(rotas_cobrancas)
 from .pesquisa import router as rotas_pesquisa   # CAMP-PESQUISA 29/11/2026: pesquisa de público da visita (Tally → site → painel, contrato 1.40)
 app.include_router(rotas_pesquisa)
+from .pesquisa_acervo import router as rotas_pesquisa_acervo   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (quem baixou; contrato 1.42)
+app.include_router(rotas_pesquisa_acervo)
 from .vouchers import router as rotas_vouchers   # CAMP-VOUCHER 29/11/2026: vouchers de desconto (campanhas e códigos de uso único; contrato 1.41)
 app.include_router(rotas_vouchers)
 from .doacoes_acervo import router as rotas_doacoes_acervo   # CAMP-DOA-ACERVO 20/11/2026: intenções de doação de acervo do site (contrato 1.20)
