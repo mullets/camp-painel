@@ -157,6 +157,9 @@ def _gravar(con, x: dict) -> int:
         lp = _txt(x.get("link_pagamento"), 400)
         vals["link_pagamento"] = lp if re.match(r"^https://(www\.|sandbox\.)?mercadopago\.com(\.br)?/", lp) else None
         vals["link_pagamento_ate"] = _utc(x.get("link_pagamento_ate")) or None
+    for k in ("entrada_em", "ultima_entrada_em"):                # contrato 1.40 (OPCIONAL, CAMP-PESQUISA): entrada confirmada na portaria
+        if k in x:
+            vals[k] = _utc(x.get(k)) or None
     if isinstance(x.get("historico"), list):
         vals["historico"] = json.dumps([_txt(h, 300) for h in x["historico"][-40:]], ensure_ascii=False)
     if isinstance(x.get("aviso_equipe"), list):                # avisos à equipe por wp_mail (o destinatário é a equipe, não o comprador)

@@ -61,6 +61,7 @@ MODELOS = {
     "cobranca_avulsa": ("TR27", "Cobrança avulsa"), "doacao_recebida": ("TR28", "Intenção de doação de acervo recebida"),
     "contrato_assinatura": ("TR30", "Contrato para assinatura"), "doacao_andamento": ("TR31", "Andamento da doação"),
     "nota_fiscal_pedido": ("", "Pedido de nota fiscal ao fornecedor"),
+    "pesquisa_convite": ("TR35", "Pesquisa de visita — convite"), "pesquisa_lembrete": ("TR36", "Pesquisa de visita — lembrete"),   # CAMP-PESQUISA 29/11/2026
 }
 TR_MODELO = {tr: k for k, (tr, _n) in MODELOS.items() if tr}   # cobrança avulsa antiga: o evento só tem "template"
 REGISTRO_ORIGEM = {"camp_solicitacao": "formulario", "camp_contato": "formulario", "camp_agendamento": "visita", "camp_inscricao": "inscricao",

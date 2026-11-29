@@ -97,6 +97,7 @@ MODOS_RAPIDOS |= {"financeiro_comprovante_saidas"}   # CAMP-FIN 24/11/2026: pré
 MODOS_RAPIDOS |= {"financeiro_mp_saida_sem_direcao"}   # CAMP-FIN 24/11/2026: Pix pago a empresa, Pix enviado e cartão SEM direção entravam como receita (contrato 1.36; linha própria)
 MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guiada (fases, próximo passo, guia da fase, captação, campos na página; linha própria)
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
 _ADIANTADOS = {}      # (modo, db) -> (rc, saída) dos modos rodados em paralelo no começo (ver adiantar_em_paralelo)
@@ -20387,6 +20388,185 @@ def filho(modo):
         ver("tela: botão Conferir Amigos das doações pagas, aviso Vira Amigo… e Origem no detalhe do Amigo",
             "Conferir Amigos das doações pagas" in html and "Vira Amigo da CAMP quando a contribuição for paga." in html and "data-am-doacao=" in html and "data-doa-amigo=" in html)
         for l in res: print(l)
+    elif modo == "pesquisa_publico":
+        # CAMP-PESQUISA 29/11/2026 · Pesquisa de público da visita (Tally → site → painel, contrato 1.40). Rafael: só quem teve a entrada
+        # confirmada na PORTARIA recebe, 2 h depois da entrada; um lembrete (3 dias; 0 = sem); visitas anteriores com simulação antes.
+        # Site e Sender FALSOS (nenhum e-mail real). Respostas FALSAS de tests/pesquisa_semente.py.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j, sys as _sys, types as _types
+        from datetime import datetime as _dt_, timedelta as _td_, date as _date_
+        _sys.path.insert(0, str(RAIZ / "tests"))
+        import pesquisa_semente as _sem
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq, ingressos as ig, lgpd
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cfg = dict(c.execute("SELECT chave, valor FROM configuracao WHERE chave LIKE 'pesquisa.%'").fetchall())
+        ver("migração 270: envio DESLIGADO, 120 min, lembrete 3 dias, retroativo 30 dias, retenção 24 meses, formulário jePYea",
+            cfg.get("pesquisa.envio_ativo") == "0" and cfg.get("pesquisa.atraso_min") == "120" and cfg.get("pesquisa.lembrete_dias") == "3" and cfg.get("pesquisa.retroativo_dias") == "30"
+            and cfg.get("pesquisa.retencao_meses") == "24" and cfg.get("pesquisa.tally_url") == "https://tally.so/r/jePYea", cfg)
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados
+            def json(s): return s._d
+        gets, posts = [], []
+        class H:
+            def __init__(s): s.itens, s.convite = [], (200, {"ok": True, "enviado": True})
+            def get(s, path, params=None):
+                gets.append((path, dict(params or {})))
+                if path.endswith("/pesquisa/config"): return Resp(200, {"segredo_configurado": True, "webhook_url": "https://camp.arq.br/wp-json/camp/v1/pesquisa/tally", "template_configurado": True})
+                return Resp(200, {"itens": s.itens, "agora": "2026-11-29T12:00:00Z"})
+            def post(s, path, json=None):
+                posts.append((path, json))
+                if path.endswith("/pesquisa/config"): return Resp(200, {"segredo_configurado": bool(json.get("segredo"))})
+                return Resp(*s.convite)
+        h = H()
+        class WPF:
+            def __init__(s): s.h = h
+        pq._wp = lambda: WPF()
+        # ---- normalização (matriz, "Não se aplica", dígito na frente, múltipla) e correspondência pelo texto
+        v, sobra = pq.normalizar([
+            {"key": "question_a", "rotulo": "1. Qual é seu nível de satisfação geral com a visita?", "tipo": "LINEAR_SCALE", "valor": 4},
+            {"key": "question_b", "rotulo": "2. Como você avalia os seguintes aspectos da visita?", "tipo": "MATRIX", "valor": {"Recepção e atendimento da equipe": "5 · Excelente", "Conforto e condições de acesso": "Não se aplica"}},
+            {"key": "question_c", "rotulo": "3. De 0 a 10, qual a probabilidade de você recomendar esta visita a um amigo ou familiar?", "tipo": "LINEAR_SCALE", "valor": 0},
+            {"key": "question_d", "rotulo": "5. Você encontrou alguma dificuldade de acesso ou participação?", "tipo": "CHECKBOXES", "valor": ["Não"]},
+            {"key": "question_e", "rotulo": "Pergunta nova que ninguém mapeou", "tipo": "INPUT_TEXT", "valor": "x"}])
+        ver("normaliza: escala, matriz pela linha (5 · Excelente → 5), 'Não se aplica' → na, NPS 0, múltipla, campo novo vai para 'sem correspondência'",
+            v.get("q1") == 4 and v.get("q2_recepcao") == 5 and v.get("q2_acesso") == "na" and v.get("q3") == 0 and v.get("q5") == ["Não"] and len(sobra) == 1 and sobra[0]["rotulo"].startswith("Pergunta nova"), (v, sobra))
+        # ---- fórmulas (n < 5 → None)
+        def R(**k): return {"v": k, "dia": _date_(2026, 11, 1), "temas": []}
+        ind = pq.calcular([R(q1=5, q3=10, q19=5, q5=["Não"]), R(q1=4, q3=9, q19=4, q5=["Sim, relacionada à mobilidade ou acessibilidade física"]), R(q1=3, q3=8, q19=3, q5=["Prefiro não responder"]),
+                           R(q1=2, q3=6, q19=2, q5=["Não"]), R(q1=5, q3=10, q19=5, q5=["Outra dificuldade", "Sim, relacionada à comunicação ou compreensão das informações"]), R(q1=5, q3=3, q19=1, q5=["Não"])], 10, 4)
+        ver("satisfação: média 4,0 e % 4–5 = 66,7 (4 de 6)", ind["satisfacao"]["media"] == 4.0 and ind["satisfacao"]["pct45"] == 66.7, ind["satisfacao"])
+        ver("NPS = %promotores − %detratores = 50 − 33,3 = 16,7 (3 prom., 1 neutro, 2 detr.)", ind["nps"]["valor"] == 16.7 and (ind["nps"]["promotores"], ind["nps"]["neutros"], ind["nps"]["detratores"]) == (3, 1, 2), ind["nps"])
+        ver("dificuldade: base sem 'Prefiro não responder' (5), alguma = 2 → 40%", ind["dificuldade"]["n"] == 5 and ind["dificuldade"]["alguma"] == 2 and ind["dificuldade"]["pct"] == 40.0, ind["dificuldade"])
+        ver("voltaria (q19 4–5) = 50% e taxa de resposta 4/10 = 40%", ind["voltaria"]["pct45"] == 50.0 and ind["taxa_resposta"]["pct"] == 40.0)
+        poucos = pq.calcular([R(q1=5, q3=10), R(q1=1, q3=0)])
+        ver("n < 5: 'n insuficiente' (nenhum percentual nem média)", poucos["insuficiente"] and poucos["satisfacao"]["media"] is None and poucos["nps"]["valor"] is None and poucos["satisfacao"]["pct45"] is None, poucos["nps"])
+        ver("trechos sem dado pessoal (e-mail, telefone, nome)", pq.limpar_pii("Falei com Maria Fernanda Souza, joao@ex.com, (11) 98888-7777, na Residência João Marino") == "Falei com [nome], [e-mail], [telefone], na Residência João Marino",
+            pq.limpar_pii("Falei com Maria Fernanda Souza, joao@ex.com, (11) 98888-7777, na Residência João Marino"))
+        # ---- busca no site: incremental, uma vez só, aprende a chave do Tally
+        h.itens = _sem.gerar(30, _date_.today(), semente=3)
+        r1 = pq.coletar(c, WPF()); r2 = pq.coletar(c, WPF())
+        ver("busca no site: 30 novas, a segunda volta não duplica e manda 'desde'", r1["novos"] == 30 and r2["novos"] == 0 and gets[-1][1].get("desde") and c.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0] == 30, (r1, r2, gets[-1]))
+        ver("chaves do Tally aprendidas pelo texto da pergunta (pesquisa_mapa)", c.execute("SELECT chave FROM pesquisa_mapa WHERE origem='key:question_q1'").fetchone()[0] == "q1")
+        # ---- convites: só quem entrou na portaria; 2 h depois da ENTRADA
+        hoje = _dt_.utcnow().replace(microsecond=0)
+        d0 = (hoje - _td_(days=1)).strftime("%Y-%m-%d")
+        def ING(sid, sit="pago", ent=1, email=None, entrada=None, data=d0):
+            c.execute("INSERT OR REPLACE INTO ingresso (site_id, ref, casa, visita, data, hora, nome, email, pessoas, entraram, preco, total, situacao, codigo, entrada_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (sid, f"R{sid}", "JM", "Visita", data, "10:00", f"Comprador {sid}", email or f"c{sid}@ex.com", 2, ent, 100, 100, sit, f"C{sid}", entrada))
+        def PES(sid, n, entrou, entrou_em=None, email=None):
+            c.execute("INSERT OR REPLACE INTO ingresso_pessoa (site_id, n, nome, email, tipo, entrou, entrou_em, anonimizado) VALUES (?,?,?,?,?,?,?,0)", (sid, n, f"Pessoa {sid}-{n} Silva", email if email is not None else f"p{sid}{n}@ex.com", "inteira", entrou, entrou_em))
+        agora = hoje
+        ING(801); PES(801, 1, 1, (agora - _td_(minutes=100)).strftime("%Y-%m-%d %H:%M:%S")); PES(801, 2, 1, (agora - _td_(minutes=130)).strftime("%Y-%m-%d %H:%M:%S")); PES(801, 3, 0)
+        ING(802, ent=0)                                                                  # sem entrada na portaria
+        ING(803, sit="cancelado"); PES(803, 1, 1, (agora - _td_(hours=5)).strftime("%Y-%m-%d %H:%M:%S"))
+        ING(804, entrada=(agora - _td_(hours=3)).strftime("%Y-%m-%d %H:%M:%S"))          # compra antiga (sem pessoa), entrada da compra
+        c.commit()
+        el = pq.elegiveis(c, agora)
+        alvo = {(e["ingresso"], e["pessoa"]) for e in el}
+        ver("elegíveis: só quem ENTROU, 2 h depois da entrada (801-2 sim, 801-1 ainda não, 801-3 nunca), sem cancelado, sem ingresso sem entrada; compra antiga pela hora da entrada da compra",
+            alvo == {(801, 2), (804, 0)} and all(e["base"] == "entrada" for e in el), el)
+        ver("sem a hora da entrada mas com entrada: fim da sessão + 2 h", (lambda: (ING(805, data=(hoje - _td_(days=2)).strftime("%Y-%m-%d")), c.commit(), [e for e in pq.elegiveis(c, agora) if e["ingresso"] == 805]))()[2][0]["base"] == "sessao")
+        c.execute("DELETE FROM ingresso WHERE site_id=805"); c.commit()
+        out = pq.enviar_convites(c, WPF(), agora)
+        ver("envio DESLIGADO por padrão: nada vai ao site", out["desligado"] and not [p for p in posts if p[0].endswith("/convite")], out)
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='pesquisa.envio_ativo'"); c.commit()
+        h.convite = (409, {"code": "camp_sender_sem_template", "message": "Falta o template TR35"})
+        out = pq.enviar_convites(c, WPF(), agora)
+        ver("sem o modelo TR35 no Sender: para, nada é gravado como enviado e a tela sabe", out["parou"] == "sem_template" and c.execute("SELECT COUNT(*) FROM pesquisa_convite").fetchone()[0] == 0 and "TR35" in pq._situacao(c)["problema_texto"], (out, pq._situacao(c)))
+        h.convite = (200, {"ok": True, "enviado": True}); posts.clear()
+        _sys.modules["app.vouchers"] = _types.SimpleNamespace(oferta_pesquisa=lambda con: {"pct": 7, "validade_meses": 6}, recompensar_resposta=lambda con, conv, ing: chamadas.append((conv, ing)))
+        import app as _app_pkg; _app_pkg.vouchers = _sys.modules["app.vouchers"]
+        chamadas = []
+        out = pq.enviar_convites(c, WPF(), agora)
+        cv = [p for p in posts if p[0].endswith("/pesquisa/convite")]
+        links = [p[1]["link"] for p in cv]
+        ver("convites: 2 (801-2 e 804), link = tally_url + ?sessao=&convite= opaco, sem e-mail nem nome; com a campanha: 7% e 6 meses",
+            out["enviados"] == 2 and all(l.startswith("https://tally.so/r/jePYea?sessao=JM-") and "convite=" in l and "@" not in l and "Pessoa" not in l and "Comprador" not in l for l in links)
+            and all(p[1].get("desconto_pct") == 7 and p[1].get("validade_meses") == 6 and not p[1]["lembrete"] for p in cv), (out, cv))
+        posts.clear(); out2 = pq.enviar_convites(c, WPF(), agora + _td_(minutes=40))
+        cv2 = [p for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("nunca duas vezes ao mesmo ingresso; 801-1 entra quando completa 2 h", out2["enviados"] == 1 and cv2[0][1]["ingresso"] == 801 and cv2[0][1]["pessoa"] == 1, cv2)
+        # opt-out
+        ING(806); PES(806, 1, 1, (agora - _td_(hours=3)).strftime("%Y-%m-%d %H:%M:%S"), email="saiu@ex.com")
+        c.execute("INSERT OR REPLACE INTO contato_descadastro (email, motivo, por) VALUES ('saiu@ex.com','pediu','teste')"); c.commit()
+        ver("quem pediu para sair (contato_descadastro) não recebe", not [e for e in pq.elegiveis(c, agora + _td_(minutes=40)) if e["ingresso"] == 806])
+        # resposta ligada ao convite, recompensa e duplicada
+        tok = c.execute("SELECT token, ingresso_site_id FROM pesquisa_convite WHERE ingresso_site_id=801 AND pessoa_n=2").fetchone()
+        base_r = _sem.gerar(1, _date_.today(), semente=11)[0]
+        h.itens = [dict(base_r, id=77001, resposta_id="conv-1", convite=tok[0]), dict(base_r, id=77002, resposta_id="conv-2", convite=tok[0])]
+        rcol = pq.coletar(c, WPF())
+        dup = c.execute("SELECT resposta_id, duplicada FROM pesquisa_resposta WHERE convite=? ORDER BY id", (tok[0],)).fetchall()
+        ver("resposta liga ao convite (respondido_em) e chama vouchers.recompensar_resposta UMA vez; a segunda do mesmo convite fica fora das contas",
+            c.execute("SELECT respondido_em FROM pesquisa_convite WHERE token=?", (tok[0],)).fetchone()[0] and chamadas == [(tok[0], 801)] and [tuple(x) for x in dup] == [("conv-1", 0), ("conv-2", 1)], (rcol, chamadas, [tuple(x) for x in dup]))
+        # lembrete
+        posts.clear(); out3 = pq.enviar_convites(c, WPF(), agora + _td_(days=3, hours=1))
+        lem = [p[1] for p in posts if p[0].endswith("/pesquisa/convite") and p[1]["lembrete"]]
+        ver("lembrete depois de 3 dias, só a quem não respondeu (801-1 e 804; 801-2 respondeu)", sorted((x["ingresso"], x["pessoa"]) for x in lem) == [(801, 1), (804, 0)], lem)
+        posts.clear(); pq.enviar_convites(c, WPF(), agora + _td_(days=5))
+        ver("o lembrete sai uma vez só", not [p for p in posts if p[0].endswith("/pesquisa/convite") and p[1]["lembrete"]])
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa.lembrete_dias'"); c.commit()
+        ver("lembrete_dias = 0: sem lembrete", pq.lembretes(c, agora + _td_(days=4)) == [])
+        c.execute("UPDATE configuracao SET valor='3' WHERE chave='pesquisa.lembrete_dias'"); c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa.envio_ativo'"); c.commit()
+        # ---- visitas anteriores (retroativo): só com entrada, 30 dias, sem repetir, simular não manda
+        dv = lambda n: (hoje - _td_(days=n)).strftime("%Y-%m-%d")
+        ING(901, data=dv(10)); PES(901, 1, 1, dv(10) + " 13:00:00")
+        ING(902, data=dv(12), ent=0); PES(902, 1, 0)                                      # sem entrada
+        ING(903, data=dv(40)); PES(903, 1, 1, dv(40) + " 13:00:00")                       # fora dos 30 dias
+        ING(904, data=dv(20), sit="cancelado"); PES(904, 1, 1, dv(20) + " 13:00:00")
+        c.commit()
+        c.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','x',1) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor"); c.commit()
+        posts.clear()
+        x = TestClient(app, raise_server_exceptions=False)
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        sim = x.post("/api/pesquisa/retroativo", json={"enviar": False}).json()
+        ses = {s["sessao"]: s for s in sim.get("sessoes", [])}
+        ver("visitas anteriores — simular: só a 901 (entrou, 10 dias); nada vai ao site; e-mail mascarado",
+            sim.get("simulado") and sim.get("total") == 1 and list(ses) == [pq.sessao_de(dv(10), "10:00")] and ses[list(ses)[0]]["emails"] == ["p***@ex.com"] and not [p for p in posts if p[0].endswith("/convite")], sim)
+        env = x.post("/api/pesquisa/retroativo", json={"enviar": True}).json()
+        cvr = [p[1] for p in posts if p[0].endswith("/pesquisa/convite")]
+        ver("visitas anteriores — enviar: TR35 agora (sem as 2 h) só à 901, gravado como retroativo, mesmo com o envio desligado",
+            env.get("na_fila") == 1 and [(p["ingresso"], p["lembrete"]) for p in cvr] == [(901, 0)] and c.execute("SELECT retroativo FROM pesquisa_convite WHERE ingresso_site_id=901").fetchone()[0] == 1, (env, cvr))
+        ver("visitas anteriores — depois de enviar, ninguém repete", x.post("/api/pesquisa/retroativo", json={"enviar": False}).json().get("total") == 0)
+        posts.clear(); pq.enviar_convites(c, WPF(), _dt_.utcnow() + _td_(days=3, hours=1))
+        ver("visitas anteriores — o lembrete (TR36) sai depois de 3 dias mesmo com o envio desligado", [(p[1]["ingresso"], p[1]["lembrete"]) for p in posts if p[0].endswith("/convite")] == [(901, 1)], posts)
+        # ---- telas: papéis, painel, segredo só vai ao site
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("sem login 401; operador 403; admin 200", TestClient(app, raise_server_exceptions=False).get("/api/pesquisa").status_code == 401 and op.get("/api/pesquisa").status_code == 403 and x.get("/api/pesquisa").status_code == 200)
+        h.itens = _sem.gerar(150, _date_.today(), semente=7); pq.coletar(c, WPF())
+        dpq = x.get("/api/pesquisa?preset=trimestre&comparar=1").json()
+        ver("painel: n, seis números, série, deltas e nota de método", dpq["atual"]["n"] > 50 and set(dpq["kpis"]) == {"n", "satisfacao_media", "satisfacao_pct45", "nps", "taxa_resposta", "voltaria", "dificuldade"} and dpq["serie"]["pontos"] and "deltas" in dpq and "autorrespondida" in dpq["nota_metodo"], str(dpq)[:300])
+        segredo = "segredo-tally-super-1234"
+        rc = x.put("/api/pesquisa/config", json={"segredo": segredo, "atraso_min": 120})
+        ver("segredo vai direto ao site e não fica no painel (banco nem log)", rc.status_code == 200 and posts[-1][1] == {"segredo": segredo}
+            and not c.execute("SELECT COUNT(*) FROM configuracao WHERE valor=?", (segredo,)).fetchone()[0]
+            and segredo not in "".join(p.read_text(errors="ignore") for p in pathlib.Path(os.environ.get("CAMP_LOG_DIR", "/nao")).glob("*")), rc.text)
+        ver("config recusa link sem https e números fora do limite", x.put("/api/pesquisa/config", json={"tally_url": "http://x.com"}).status_code == 400 and x.put("/api/pesquisa/config", json={"lembrete_dias": 99}).status_code == 400)
+        csvr = x.get("/api/pesquisa/respostas.csv?preset=ano").text
+        xl = x.get("/api/pesquisa/agregados.xlsx?preset=ano")
+        ver("exportações: respostas sem e-mail nem convite; indicadores em CSV e Excel", "@" not in csvr and "convite" not in csvr.splitlines()[0] and xl.status_code == 200 and xl.content[:2] == b"PK" and "NPS" in x.get("/api/pesquisa/agregados.csv?preset=ano").text)
+        ab = x.get("/api/pesquisa/abertas?preset=ano&nota=detrator").json()
+        rid = ab["itens"][0]["id"] if ab["itens"] else 0
+        ver("respostas abertas: filtro por nota e temas marcados à mão", ab["itens"] and all(i["nota"] == "detrator" for i in ab["itens"]) and x.put(f"/api/pesquisa/respostas/{rid}/temas", json={"temas": ["Acessibilidade", "acessibilidade", "Sinalização"]}).json()["temas"] == ["Acessibilidade", "Sinalização"])
+        # ---- LGPD: retenção simulada e apagar pessoa
+        c.execute("UPDATE pesquisa_resposta SET respondida_em='2020-01-01 10:00:00' WHERE resposta_id='conv-1'"); c.commit()
+        s1 = x.post("/api/pesquisa/limpar", json={}).json(); n_antes = c.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0]
+        s2 = x.post("/api/pesquisa/limpar", json={"aplicar": True}).json()
+        ver("retenção: simular conta e não apaga; aplicar apaga só as antigas", s1["respostas"] == 1 and not s1["aplicado"] and n_antes == c.execute("SELECT COUNT(*) FROM pesquisa_resposta").fetchone()[0] + 1 and s2["aplicado"], (s1, s2))
+        rl = lgpd.anonimizar_por_email(c, "p8011@ex.com") if hasattr(lgpd, "anonimizar_por_email") else None
+        from app import lgpd as _lg
+        f_ = getattr(_lg, "apagar_pessoa_dados", None) or getattr(_lg, "anonimizar_pessoa", None)
+        n_l = pq.desligar_pessoa(c, "p8011@ex.com"); c.commit()
+        ver("LGPD (apagar pessoa): o convite deixa de apontar para o ingresso da pessoa", n_l == 1 and c.execute("SELECT COUNT(*) FROM pesquisa_convite WHERE ingresso_site_id=-801 AND pessoa_n=1").fetchone()[0] == 1)
+        # ---- ingressos: guarda a hora da entrada da compra (contrato 1.40)
+        ig._gravar(c, {"id": 990, "data": "2026-11-20", "hora": "10:00", "situacao": "pago", "pessoas": 1, "entraram": 1, "entrada_em": "2026-11-20T13:05:00Z", "ultima_entrada_em": "2026-11-20T13:06:00Z"})
+        ver("ingressos: entrada_em e ultima_entrada_em vindos do site ficam guardados", tuple(c.execute("SELECT entrada_em, ultima_entrada_em FROM ingresso WHERE site_id=990").fetchone()) == ("2026-11-20 13:05:00", "2026-11-20 13:06:00"))
+        for l in res: print(l)
     elif modo == "ingressos_painel":
         # CAMP-INGRESSOS 19/11/2026 · Ingressos da visita guiada à Residência João Marino: busca no site (GET /painel/ingressos, contrato
         # 1.18; cliente FALSO), incremental, turmas e vagas, contas do mês por turma, filtros, CSV para o Excel, reenviar, papéis e LGPD.
@@ -26801,6 +26981,13 @@ else:
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 28, "E-mails enviados: todas as verificações rodaram")
 
 print("Ingressos da visita guiada à Residência João Marino: busca no site (site falso), turmas e vagas, contas do mês, CSV, reenviar, papéis e LGPD")
+rc, out = rodar("pesquisa_publico", f"{tmp}/pesquisa_publico.db")
+if rc != 0: ok(False, f"teste pesquisa_publico não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Pesquisa de público: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 34, "Pesquisa de público: todas as verificações rodaram")
 rc, out = rodar("ingressos_painel", f"{tmp}/ingressos_painel.db")
 if rc != 0: ok(False, f"teste ingressos_painel não rodou -> {out[-1500:]}")
 else:
