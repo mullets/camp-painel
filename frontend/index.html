@@ -4854,8 +4854,14 @@ recolhidoPadrao();MQ_TABLET.addEventListener('change',recolhidoPadrao);
 const NAV_ATALHOS={painel:'1',filas:'N',erros:'P',decisoes:'D',projetos:'2',fundos:'3',arquitetos:'I',localizacao:'W',estante:'X',etiquetas:'T',emprestimos:'O',solicitacoes:'4',inscricoes:'S',amigos:'H',ingressos:'Z',cobrancas:'R',doacoes:'J',patrocinios:'Y',uso:'U',visitas:'V',relatorios:'L',estacoes:'5',financeiro:'6',projetos_camp:'7',emails:'E',config:'C',auditoria:'A',qualidade:'Q',caminho:'M',glossario:'G'};   /* UX-28: na ordem do menu (ordem do trabalho); as teclas são as mesmas do CAMP-154: 1–5 os destinos, o resto por letra. Redesenho §3: Histórico (A) e Qualidade (Q) foram para Administração, teclas iguais */
 const KEYS=Object.fromEntries(Object.entries(NAV_ATALHOS).map(([v,k])=>[k.toLowerCase(),v]));
 document.querySelectorAll('#nav button[data-v]').forEach(b=>{const k=NAV_ATALHOS[b.dataset.v];let el=b.querySelector('kbd');if(!k){if(el)el.remove();return}if(!el){el=document.createElement('kbd');b.appendChild(el)}el.textContent=k});
+/* CAMP-MELHORIAS-18: digitando "TR3" na busca de E-mails → Modelos do Sender o painel foi para Fundos (3). Atalho de uma tecla nunca vale
+   dentro de campo de texto (input, textarea, select, contenteditable — o alvo do evento OU o foco) nem logo depois de digitar num campo
+   (1,5 s: se o foco escapou no meio da digitação, o resto do texto não vira atalho). */
+function emCampoDeTexto(el){if(!el||el.nodeType!==1)return false;if(/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName||''))return true;return !!(el.isContentEditable||(el.closest&&el.closest('[contenteditable]:not([contenteditable="false"])')))}
+window._ULT_DIGITACAO=0;
+document.addEventListener('keydown',e=>{if(emCampoDeTexto(e.target)||emCampoDeTexto(document.activeElement))window._ULT_DIGITACAO=Date.now()},true);
 document.addEventListener('keydown',e=>{
-  const typing=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
+  const typing=emCampoDeTexto(e.target)||emCampoDeTexto(document.activeElement)||e.isComposing||e.key==='Process'||(e.key.length===1&&Date.now()-window._ULT_DIGITACAO<1500);
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();q.focus();q.select();return}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='b'){e.preventDefault();setCollapsed(!appEl.classList.contains('collapsed'));return}
   if(e.key==='Escape'){if(document.querySelector('.modal.on')&&mainEl.classList.contains('rev-cheia')){closeModal();return}closeModal();closeDrawer();qres.classList.remove('open');e.target.blur();return}   // UX-10: na tela cheia, Esc fecha só a janela por cima (ex.: Relatar problema) e a conferência continua
