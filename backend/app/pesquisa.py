@@ -970,6 +970,7 @@ def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", sessao: 
         k1 = _kpis(atual)
         out["deltas"] = {k: _delta(k1[k], out["anterior"]["kpis"][k]) for k in k1}
     out["kpis"] = _kpis(atual)
+    out["turmas"] = por_resposta(con, preset, de, ate, sessao)["turmas"]   # 30/11/2026: resumo por visita (sessão), sem nome
     return out
 
 
@@ -1022,6 +1023,7 @@ def abertas(con, preset="trimestre", de="", ate="", sessao="", q="", nota="", te
     d1, d2 = periodo(preset, de, ate)
     out = []
     temas = set()
+    cache: dict = {}
     for r in _respostas(con, d1.isoformat(), d2.isoformat(), sessao):
         txts = {ch: r["v"][ch] for ch in ABERTAS if r["v"].get(ch)}
         temas |= set(r["temas"])
@@ -1034,10 +1036,78 @@ def abertas(con, preset="trimestre", de="", ate="", sessao="", q="", nota="", te
             continue
         if q and _norm(q) not in _norm(" ".join(txts.values())):
             continue
-        out.append({"id": r["id"], "quando": r["quando"], "sessao": r["sessao"], "nps": r["v"].get("q3"), "nota": cat, "satisfacao": r["v"].get("q1"),
+        vz = visita_da_sessao(con, r["sessao"], cache)
+        out.append({"id": r["id"], "quando": r["quando"], "sessao": r["sessao"], "visita": vz["visita"], "data_visita": vz["data"], "hora_visita": vz["hora"],
+                    "nps": r["v"].get("q3"), "nota": cat, "satisfacao": r["v"].get("q1"),
                     "textos": [{"campo": ABERTAS[ch], "chave": ch, "texto": t} for ch, t in txts.items()], "temas": r["temas"]})
     out.reverse()
     return {"itens": out[:500], "total": len(out), "temas": sorted(temas)}
+
+
+VISITA_PADRAO = "Residência João Marino"
+_RE_SESSAO = re.compile(r"^([A-Za-z]+)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$")
+
+
+def visita_da_sessao(con, sessao: str, cache: dict | None = None) -> dict:
+    """De "JM-AAAAMMDD-HHMM" (campo escondido) para {visita, data (dd/mm/aaaa), hora (HH:MM)}. O nome vem dos próprios
+    ingressos da turma no painel (coluna `visita`); sem ingresso, o nome padrão da casa. Nunca devolve dado de pessoa."""
+    if cache is not None and sessao in cache:
+        return cache[sessao]
+    m = _RE_SESSAO.match(sessao or "")
+    if not m:
+        out = {"visita": "", "data": "", "hora": "", "data_iso": ""}
+    else:
+        casa, aa, mm, dd, hh, mi = m.groups()
+        iso, hora = f"{aa}-{mm}-{dd}", f"{hh}:{mi}"
+        nome = ""
+        try:
+            r = con.execute("SELECT visita FROM ingresso WHERE data=? AND hora=? AND COALESCE(casa,?)=? AND COALESCE(visita,'')<>'' "
+                            "ORDER BY site_id LIMIT 1", (iso, hora, casa, casa)).fetchone()
+            nome = (r[0] if r else "") or ""
+        except Exception:  # base sem a tabela de ingressos
+            nome = ""
+        out = {"visita": nome or (VISITA_PADRAO if casa == CASA else casa), "data": f"{dd}/{mm}/{aa}", "hora": hora, "data_iso": iso}
+    if cache is not None:
+        cache[sessao] = out
+    return out
+
+
+def _media_bruta(vs: list) -> float | None:
+    vs = [v for v in vs if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(sum(vs) / len(vs), 2) if vs else None
+
+
+def por_resposta(con, preset="trimestre", de="", ate="", sessao="") -> dict:
+    """Rafael, 30/11/2026: "mostra a visita e a data sem nome". Uma linha por resposta (com ou sem comentário): quando chegou,
+    visita, data e hora da turma, notas e comentários. Sem nome, e-mail, telefone, código de ingresso ou token do convite.
+    Mais o resumo por turma (sessão), com aviso de poucas respostas."""
+    d1, d2 = periodo(preset, de, ate)
+    cache: dict = {}
+    itens, grupos = [], {}
+    for r in _respostas(con, d1.isoformat(), d2.isoformat(), sessao):
+        vz = visita_da_sessao(con, r["sessao"], cache)
+        v = r["v"]
+        rec = v.get("q2_recepcao")
+        rec = rec if isinstance(rec, int) else None
+        itens.append({"id": r["id"], "quando": r["quando"], "sessao": r["sessao"], "visita": vz["visita"], "data_visita": vz["data"],
+                      "hora_visita": vz["hora"], "satisfacao": v.get("q1") if isinstance(v.get("q1"), int) else None,
+                      "nps": v.get("q3") if isinstance(v.get("q3"), int) else None, "nota": _cat_nps(v.get("q3")), "recepcao": rec,
+                      "textos": [{"campo": ABERTAS[ch], "chave": ch, "texto": v[ch]} for ch in ABERTAS if v.get(ch)]})
+        g = grupos.setdefault(r["sessao"] or "", {"sessao": r["sessao"] or "", "visita": vz["visita"], "data_visita": vz["data"],
+                                                   "hora_visita": vz["hora"], "data_iso": vz["data_iso"], "sat": [], "nps": [], "rec": []})
+        g["sat"].append(v.get("q1"))
+        g["nps"].append(v.get("q3"))
+        g["rec"].append(rec)
+    turmas = []
+    for g in grupos.values():
+        ns = [x for x in g["nps"] if isinstance(x, int)]
+        nps = round(100.0 * (sum(1 for x in ns if x >= 9) - sum(1 for x in ns if x <= 6)) / len(ns)) if ns else None
+        turmas.append({"sessao": g["sessao"], "visita": g["visita"], "data_visita": g["data_visita"], "hora_visita": g["hora_visita"],
+                       "n": len(g["sat"]), "poucas": len(g["sat"]) < N_MIN, "satisfacao": _media_bruta(g["sat"]), "nps": nps,
+                       "recepcao": _media_bruta(g["rec"]), "_o": (g["data_iso"], g["hora_visita"])})
+    turmas.sort(key=lambda t: t.pop("_o"), reverse=True)
+    itens.reverse()
+    return {"itens": itens[:500], "total": len(itens), "turmas": turmas, "n_min": N_MIN}
 
 
 # ---------------------------------------------------------------- telas e rotas (só admin e master)
@@ -1059,6 +1129,35 @@ def ver_painel(preset: str = "trimestre", de: str = "", ate: str = "", sessao: s
         return out
     finally:
         con.close()
+
+
+@router.get("/por-resposta")
+def ver_por_resposta(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        return por_resposta(con, preset, de, ate, sessao)
+    finally:
+        con.close()
+
+
+@router.get("/por-resposta.csv")
+def por_resposta_csv(preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", u: dict = Depends(auth.exige("admin"))):
+    """A tabela "Por resposta" em CSV: sem nome, e-mail, telefone, código de ingresso ou token do convite."""
+    con = connect()
+    try:
+        d1, d2 = periodo(preset, de, ate)
+        d = por_resposta(con, preset, de, ate, sessao)
+    finally:
+        con.close()
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["recebida_em", "visita", "data_visita", "hora_visita", "satisfacao", "recomendacao", "recepcao", "comentarios"])
+    for r in d["itens"]:
+        w.writerow([r["quando"], r["visita"], r["data_visita"], r["hora_visita"], r["satisfacao"] if r["satisfacao"] is not None else "",
+                    r["nps"] if r["nps"] is not None else "", r["recepcao"] if r["recepcao"] is not None else "",
+                    " | ".join(f"{t['campo']}: {t['texto']}" for t in r["textos"])])
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="pesquisa-por-resposta-{d1}-{d2}.csv"'})
 
 
 @router.get("/abertas")

@@ -101,6 +101,7 @@ MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (P
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7 dias no convite TR35 (linha própria)
+MODOS_RAPIDOS |= {"pesquisa_por_resposta"}   # CAMP-PESQUISA 30/11/2026: visita e data por resposta, sem nome (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
@@ -20768,6 +20769,83 @@ def filho(modo):
         c.close()
         print("\n".join(res))
 
+    elif modo == "pesquisa_por_resposta":
+        # CAMP-PESQUISA 30/11/2026 · Rafael: "mostra a visita e a data sem nome". Cada resposta da visita (com ou sem comentário) mostra
+        # a visita, a data e a hora da turma, as notas e os comentários; mais o resumo por turma. Nunca nome, e-mail, telefone, código
+        # do ingresso nem token do convite (tela, CSV). Site FALSO.
+        init_db(); _aplicar_migracoes_real()
+        import json as _j
+        from datetime import datetime as _dt_, timedelta as _td_, timezone as _tz_
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        for sid, hora, nome, em, tel, cod in ((-951, "10:00", "Visitante Secreta Silva", "secreta@exemplo.com", "11 97777-6666", "ING-SEGREDO-1"),
+                                              (-952, "14:00", "Outro Visitante Souza", "outro@exemplo.com", "11 95555-4444", "ING-SEGREDO-2")):
+            c.execute("INSERT INTO ingresso (site_id, casa, visita, data, hora, nome, email, telefone, codigo, situacao, pessoas, entraram) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (sid, "JM", "Residência João Marino — visita guiada", "2026-11-29", hora, nome, em, tel, cod, "pago", 1, 1))
+        c.commit()
+        M = _j.loads((RAIZ / "backend" / "app" / "pesquisa_mapa_padrao.json").read_text(encoding="utf-8"))["campos"]
+        agora_utc = _dt_.now(_tz_.utc)
+        def item(i, q1, q3, rec, q20="", sessao="JM-20261129-1000", horas=1):
+            q = (agora_utc - _td_(hours=horas)).isoformat()
+            campos = [{"key": "question_q1", "rotulo": M["q1"]["label"], "tipo": "LINEAR_SCALE", "valor": q1},
+                      {"key": "question_q3", "rotulo": M["q3"]["label"], "tipo": "LINEAR_SCALE", "valor": q3},
+                      {"key": "question_b", "rotulo": "2. Como você avalia os seguintes aspectos da visita?", "tipo": "MATRIX",
+                       "valor": {M["q2_recepcao"]["label"]: f"{rec} · x"}},
+                      {"key": "question_q20", "rotulo": M["q20"]["label"], "tipo": "TEXTAREA", "valor": q20},
+                      {"key": "question_mail", "rotulo": "E-mail", "tipo": "INPUT_EMAIL", "valor": "visitante.secreto@exemplo.com"}]
+            return {"id": 7100 + i, "resposta_id": f"pr-{i}", "formulario": "jePYea", "recebida_em": q, "respondida_em": q, "sessao": sessao,
+                    "convite": f"TOKENSEGREDO{i}", "campos": campos, "optin": False, "anonimizado": False, "alterado_em": q}
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados
+            def json(s): return s._d
+        class H:
+            itens = []
+            def get(s, path, params=None): return Resp(200, {"itens": H.itens, "agora": agora_utc.isoformat()})
+        class WPF:
+            h = H()
+        pq._wp = lambda: WPF()
+        H.itens = [item(1, 3, 5, 1, horas=3), item(2, 5, 10, 5, q20="Gostei muito da casa", horas=2),
+                   item(3, 4, 8, 4, sessao="JM-20261129-1400", horas=1), item(4, 2, 3, 2, sessao="JM-20261130-0930", horas=0.5)]
+        pq.coletar(c, WPF())
+        x = TestClient(app, raise_server_exceptions=False)
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-operador-123", "operador", forcar_troca=False)
+        x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r = x.get("/api/pesquisa/por-resposta?preset=trimestre")
+        d = r.json() if r.status_code == 200 else {}
+        its = d.get("itens") or []
+        sem_txt = [i for i in its if i.get("satisfacao") == 3]
+        ver("rota por resposta: 4 respostas, inclusive a que não tem comentário", r.status_code == 200 and len(its) == 4 and len(sem_txt) == 1, (r.status_code, its))
+        a = sem_txt[0] if sem_txt else {}
+        ver("cada resposta mostra a visita (nome dos ingressos da turma), a data e a hora da turma",
+            a.get("visita") == "Residência João Marino — visita guiada" and a.get("data_visita") == "29/11/2026" and a.get("hora_visita") == "10:00", a)
+        ver("notas da resposta: satisfação, recomendação e recepção", (a.get("satisfacao"), a.get("nps"), a.get("recepcao")) == (3, 5, 1), a)
+        b = [i for i in its if i.get("sessao") == "JM-20261130-0930"]
+        ver("turma sem ingresso no painel: nome padrão da casa e a data/hora do código da sessão",
+            bool(b) and b[0]["visita"] == "Residência João Marino" and b[0]["data_visita"] == "30/11/2026" and b[0]["hora_visita"] == "09:30", b)
+        tm = {t["sessao"]: t for t in d.get("turmas") or []}
+        t1 = tm.get("JM-20261129-1000", {})
+        ver("resumo por turma: n, médias e NPS mesmo com poucas respostas, com o aviso de poucas",
+            t1.get("n") == 2 and t1.get("satisfacao") == 4.0 and t1.get("recepcao") == 3.0 and t1.get("nps") == 0 and t1.get("poucas") is True, t1)
+        ver("turmas da mais recente para a mais antiga", [t["sessao"] for t in d.get("turmas") or []][:1] == ["JM-20261130-0930"], d.get("turmas"))
+        csvr = x.get("/api/pesquisa/por-resposta.csv?preset=trimestre")
+        tudo = r.text + csvr.text
+        segredos = ["Visitante Secreta", "secreta@exemplo.com", "97777", "ING-SEGREDO", "TOKENSEGREDO", "visitante.secreto@exemplo.com", "Outro Visitante", "outro@exemplo.com"]
+        ver("CSV por resposta: cabeçalho com visita e data, e a linha da turma das 10h",
+            csvr.status_code == 200 and "recebida_em;visita;data_visita;hora_visita;satisfacao;recomendacao;recepcao;comentarios" in csvr.text
+            and "29/11/2026;10:00;3;5;1" in csvr.text, csvr.text[:400])
+        ver("sem dado de pessoa na tela nem no CSV (nome, e-mail, telefone, código do ingresso, token do convite)",
+            not [s_ for s_ in segredos if s_ in tudo], [s_ for s_ in segredos if s_ in tudo])
+        y = TestClient(app, raise_server_exceptions=False)
+        y.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-operador-123"})
+        ver("operador não vê (só admin e master)", y.get("/api/pesquisa/por-resposta").status_code in (401, 403) and y.get("/api/pesquisa/por-resposta.csv").status_code in (401, 403))
+        c.close()
+        print("\n".join(res))
+
     elif modo == "pesquisa_avisos":
         # CAMP-PESQUISA avisos 29/11/2026 · Rafael: resumo diário por e-mail das respostas e alerta imediato de nota baixa.
         # Desligado sem destinatários; uma vez por dia, não antes da hora; alerta agrupado e no máximo 1 e-mail a cada 15 min; sem dado pessoal.
@@ -27635,6 +27713,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Avisos do acervo: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 11, "Avisos do acervo: todas as verificações rodaram")
+print("Pesquisa da visita: visita e data por resposta, sem nome (tela e CSV)")
+rc, out = rodar("pesquisa_por_resposta", f"{tmp}/pesquisa_por_resposta.db")
+if rc != 0: ok(False, f"teste pesquisa_por_resposta não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Por resposta: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Por resposta: todas as verificações rodaram")
 print("Pesquisa da visita: prazo de 7 dias para responder no convite TR35 (migração 275 só troca o padrão antigo)")
 rc, out = rodar("pesquisa_prazo", f"{tmp}/pesquisa_prazo.db")
 if rc != 0: ok(False, f"teste pesquisa_prazo não rodou -> {out[-1500:]}")
