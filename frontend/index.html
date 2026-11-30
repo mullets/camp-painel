@@ -11901,9 +11901,26 @@ async function pqAbertas(){const el=document.getElementById('pq-abertas');if(!el
     el.querySelector('#pq-ab-cnt').textContent=`${pqN(d.total)} respostas com texto`;
     el.querySelector('#pq-ab-lista').innerHTML=d.itens.length?d.itens.map(pqCard).join(''):'<p class="help">Nenhuma resposta aberta com estes filtros.</p>'}
   catch(e){if(e.status!==401&&e.status!==428)el.querySelector('#pq-ab-lista').innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
+/* CAMP-PESQUISA 30/11/2026 · "Ver quem respondeu": só admin e master, nunca aberto por padrão; cada consulta fica registrada
+   (Configuração → Acessos à identidade de quem respondeu). Nada disso vai para CSV, relatório A4, resumo ou alertas. */
+const pqPodeQuem=()=>!!EU&&['admin','master'].includes(EU.papel);
+function pqQuemBotao(id){return pqPodeQuem()?`<button type="button" class="btn sm" data-pq-quem="${+id}">Ver quem respondeu</button>`:''}
+function pqQuemTabela(cab,linhas){const quem=pqPodeQuem();
+  return `<table><thead><tr>${cab.map(c=>`<th>${escHtml(c)}</th>`).join('')}${quem?'<th>Quem respondeu</th>':''}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.c.map(c=>`<td>${escHtml(c==null?'—':String(c))}</td>`).join('')}${quem?`<td data-pq-quem-cel="${+l.id}">${pqQuemBotao(l.id)}</td>`:''}</tr>`).join('')}</tbody></table>`}
+function pqQuemTexto(r){if(!r.identificada)return `<span class="help">${escHtml(r.motivo||'Não identificada')}</span>`;
+  const p=[r.nome,r.email,r.telefone,r.ingresso?`ingresso ${r.ingresso}`:'',r.instituicao].filter(Boolean).map(escHtml).join(' · ');
+  const pes=r.pessoa?`<br><small class="help">Convite da pessoa ${+r.pessoa.n} do ingresso: ${escHtml([r.pessoa.nome,r.pessoa.email].filter(Boolean).join(' · '))}</small>`:'';
+  return `<span>${p||'—'}</span>${pes}<br><small class="help">${escHtml(r.quem||'')}. ${escHtml(r.nota||'')}</small>`}
+function pqQuemLigar(raiz){raiz.querySelectorAll('[data-pq-quem]').forEach(b=>b.onclick=async()=>{const id=+b.dataset.pqQuem;b.disabled=true;
+  try{const r=await API(`/api/pesquisa/respostas/${id}/identidade`,{method:'POST'});const cel=b.parentElement;cel.innerHTML=pqQuemTexto(r)}catch(e){b.disabled=false;toast(e.message)}})}
+async function pqAcessosQuem(el){const box=el.querySelector('#pq-quem-acessos');if(!box)return;
+  try{const d=await API('/api/pesquisa/identidade/acessos');const RES={identificada:'identificada',sem_convite:'sem convite',convite_desconhecido:'convite não encontrado',apagado:'dados apagados (LGPD)'};
+    box.innerHTML=`<p class="help">${escHtml(d.nota)} Cada vez que alguém usa "Ver quem respondeu", a consulta entra aqui.</p>`+(d.itens.length?pqTabela(['Quando','Quem consultou','Pesquisa','Resposta recebida em','Visita','Resultado'],d.itens.map(x=>[x.em,x.usuario,x.tipo==='acervo'?'Acervo online':'Visita',x.respondida_em||'—',x.visita||'—',RES[x.resultado]||x.resultado])):'<p class="help">Nenhuma consulta até agora.</p>')}
+  catch(e){if(e.status!==401&&e.status!==428)box.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 async function pqPorResposta(el,seq){const box=el.querySelector('#pq-pr-lista');
   try{const d=await API('/api/pesquisa/por-resposta?'+pqQS());if(seq!==PQ.seqAb)return;el.querySelector('#pq-pr-cnt').textContent=`${pqN(d.total)} respostas`;
-    box.innerHTML=d.itens.length?pqTabela(['Recebida em','Visita','Data da visita','Satisfação','Recomendação','Recepção','Comentários'],d.itens.map(r=>[r.quando,r.visita||'—',r.data_visita?`${r.data_visita} ${r.hora_visita}`:'—',r.satisfacao??'—',r.nps??'—',r.recepcao??'—',r.textos.length?r.textos.map(t=>`${t.campo}: ${t.texto}`).join(' · '):'—'])):'<p class="help">Nenhuma resposta no período.</p>'}
+    box.innerHTML=d.itens.length?pqQuemTabela(['Recebida em','Visita','Data da visita','Satisfação','Recomendação','Recepção','Comentários'],d.itens.map(r=>({id:r.id,c:[r.quando,r.visita||'—',r.data_visita?`${r.data_visita} ${r.hora_visita}`:'—',r.satisfacao??'—',r.nps??'—',r.recepcao??'—',r.textos.length?r.textos.map(t=>`${t.campo}: ${t.texto}`).join(' · '):'—']}))):'<p class="help">Nenhuma resposta no período.</p>';
+    pqQuemLigar(box)}
   catch(e){if(e.status!==401&&e.status!==428)box.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 function pqCard(r){const nota=r.nota?`<span class="pq-nota-${r.nota}">recomendaria ${r.nps} (${r.nota})</span>`:'';
   return `<article class="pq-card" data-pq-id="${+r.id}" data-pq-temas="${escHtml(JSON.stringify(r.temas))}"><div class="meta"><span>${escHtml(r.quando)}</span>${r.sessao?`<span>visita ${escHtml(pqVisitaTxt(r))}</span>`:''}${nota}${r.satisfacao?`<span>satisfação ${r.satisfacao} de 5</span>`:''}</div>
@@ -11956,7 +11973,9 @@ async function pqConfig(){const el=document.getElementById('pq-config');if(!el)r
     ${f('retroativo_dias','Visitas anteriores: últimos (dias)','Alcance de Enviar para visitas anteriores. Padrão 30.')}${f('tally_url','Endereço do formulário','https://tally.so/r/…; o painel acrescenta ?sessao=&convite= (nunca e-mail nem nome).','url')}${f('aviso_privacidade_url','Aviso de privacidade','Citado no formulário e no relatório.','url')}${f('retencao_meses','Guardar respostas por (meses)','Padrão 24. A limpeza simula antes.')}
     <label class="field">Segredo de assinatura do Tally<input class="btn" id="pq-c-segredo" type="password" autocomplete="new-password" placeholder="cole aqui para gravar no site"><small class="help">Vai direto ao site; o painel não guarda nem mostra. Vazio = não muda.</small></label>
     </div><div class="filterbar"><button type="button" class="btn pri" id="pq-c-salvar">Salvar</button><button type="button" class="btn" id="pq-c-limpar">Simular limpeza das respostas antigas</button><span class="help" id="pq-c-limpeza"></span></div></div>
-    ${pqAvisosHTML(c,d.avisos||{})}`;
+    ${pqAvisosHTML(c,d.avisos||{})}
+    <figure class="pq-fig larga" id="pq-quem"><header><div><h3>Acessos à identidade de quem respondeu</h3><p>Visita e acervo online. Só admin e master.</p></div></header><div id="pq-quem-acessos"><p class="help">Carregando…</p></div></figure>`;
+    pqAcessosQuem(el);
     el.querySelector('#pq-c-salvar').onclick=async()=>{const corpo={envio_ativo:el.querySelector('#pq-c-envio_ativo').checked};['atraso_min','lembrete_dias','janela_dias','duracao_min','prazo_resposta_dias','retencao_meses','retroativo_dias'].forEach(k=>corpo[k]=+el.querySelector('#pq-c-'+k).value);
       ['tally_url','aviso_privacidade_url'].forEach(k=>corpo[k]=el.querySelector('#pq-c-'+k).value.trim());Object.assign(corpo,pqAvisosCorpo(el));const sg=el.querySelector('#pq-c-segredo').value.trim();if(sg)corpo.segredo=sg;
       if(corpo.envio_ativo&&!c.envio_ativo&&!await confirmar({titulo:'Ligar o envio dos convites?',texto:'O painel vai pedir ao site um e-mail para cada pessoa com entrada confirmada na portaria, 2 horas depois da entrada. Confira antes a lista em Convites.',botao:'Ligar o envio'}))return;
@@ -12066,7 +12085,8 @@ async function pqaResultados(){const el=document.getElementById('pq-ac-corpo');c
 async function pqaAbertas(){const el=document.getElementById('pq-ac-corpo');
   try{const d=await API('/api/pesquisa/acervo/abertas?'+pqaQS({q:PQ.acQ||''}));
     el.innerHTML=`<div class="filterbar"><input type="search" class="btn" id="pqa-q" placeholder="Buscar nas respostas" value="${escHtml(PQ.acQ||'')}" aria-label="Buscar nas respostas"><span class="help">${pqN(d.total)} respostas com texto</span></div>
-    ${d.itens.length?d.itens.map(r=>`<article class="pq-ab"><header><small>${escHtml(r.quando)}${r.nps!=null?` · recomendaria ${r.nps}`:''}${r.atendeu!=null?` · atendeu ${r.atendeu} de 5`:''}</small></header>${r.textos.map(t=>`<p><b>${escHtml(t.campo)}:</b> ${escHtml(t.texto)}</p>`).join('')}</article>`).join(''):'<p class="help">Nenhuma resposta com texto no período.</p>'}`;
+    ${d.itens.length?d.itens.map(r=>`<article class="pq-ab"><header><small>${escHtml(r.quando)}${r.nps!=null?` · recomendaria ${r.nps}`:''}${r.atendeu!=null?` · atendeu ${r.atendeu} de 5`:''}</small> <span>${pqQuemBotao(r.id)}</span></header>${r.textos.map(t=>`<p><b>${escHtml(t.campo)}:</b> ${escHtml(t.texto)}</p>`).join('')}</article>`).join(''):'<p class="help">Nenhuma resposta com texto no período.</p>'}`;
+    pqQuemLigar(el);
     const q=el.querySelector('#pqa-q');q.onchange=()=>{PQ.acQ=q.value.trim();pqaAbertas()}}
   catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 async function pqaContatos(){const el=document.getElementById('pq-ac-corpo');

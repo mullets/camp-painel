@@ -100,6 +100,7 @@ MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guia
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_identidade"}   # CAMP-PESQUISA 30/11/2026: "Ver quem respondeu" (admin, com registro)
 MODOS_RAPIDOS |= {"pesquisa_poucos"}   # CAMP-PESQUISA 30/11/2026: números com poucas respostas + correspondência do formulário publicado
 MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7 dias no convite TR35 (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_por_resposta"}   # CAMP-PESQUISA 30/11/2026: visita e data por resposta, sem nome (linha própria)
@@ -20736,6 +20737,93 @@ def filho(modo):
         ig._gravar(c, {"id": 990, "data": "2026-11-20", "hora": "10:00", "situacao": "pago", "pessoas": 1, "entraram": 1, "entrada_em": "2026-11-20T13:05:00Z", "ultima_entrada_em": "2026-11-20T13:06:00Z"})
         ver("ingressos: entrada_em e ultima_entrada_em vindos do site ficam guardados", tuple(c.execute("SELECT entrada_em, ultima_entrada_em FROM ingresso WHERE site_id=990").fetchone()) == ("2026-11-20 13:05:00", "2026-11-20 13:06:00"))
         for l in res: print(l)
+    elif modo == "pesquisa_identidade":
+        # CAMP-PESQUISA 30/11/2026 · Rafael quer saber quem deu a nota baixa. "Ver quem respondeu": só admin e master, por uma rota
+        # própria; resolve convite → ingresso (visita) ou convite → download (acervo); cada consulta fica registrada (quem, quando, qual
+        # resposta), sem o dado revelado. Sem convite (cartaz/QR): "Resposta sem convite: não identificada". Nada disso no CSV,
+        # relatório, resumo, alertas nem log. Site FALSO (nada sai).
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()
+        import json as _j
+        from datetime import datetime as _dt_, timedelta as _td_, timezone as _tz_
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        c.execute("INSERT INTO ingresso (site_id, casa, visita, data, hora, nome, email, telefone, codigo, situacao, pessoas, entraram) "
+                  "VALUES (-961,'JM','Residência João Marino — visita guiada','2026-11-29','10:00','Marina Segredo Silva','marina.segredo@exemplo.com','11 96666-1234','ING-QUEM-1','pago',1,1)")
+        c.execute("INSERT INTO pesquisa_convite (token, ingresso_site_id, pessoa_n, sessao, situacao, enviado_em) VALUES ('TOKQUEM1', -961, 0, 'JM-20261129-1000', 'enviado', datetime('now'))")
+        c.execute("INSERT INTO uso_download (form_id, origem_id, recebida_em, nome, email, telefone, instituicao) VALUES (9, 4242, '2026-11-28 10:00', 'Paulo Baixou Souza', 'paulo.baixou@exemplo.com', '11 95555-9876', 'FAU-USP')")
+        uso = c.execute("SELECT id FROM uso_download WHERE origem_id=4242").fetchone()[0]
+        c.execute("INSERT INTO pesquisa_acervo_convite (token, uso_id, origem_id, material, enviado_em) VALUES ('TOKACV1', ?, 4242, 'F010-P0001', datetime('now'))", (uso,))
+        q = (_dt_.now(_tz_.utc) - _td_(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+        campos = _j.dumps([{"key": "question_BAZKPR", "rotulo": "1. Qual é seu nível de satisfação geral com a visita?", "tipo": "LINEAR_SCALE", "valor": 2},
+                           {"key": "question_vE4rQl", "rotulo": "3. De 0 a 10, qual a probabilidade de você recomendar esta visita a um amigo ou familiar?", "tipo": "LINEAR_SCALE", "valor": 3}])
+        for sid, rid_t, conv, tipo in ((9801, "q-1", "TOKQUEM1", "visita"), (9802, "q-2", "", "visita"), (9803, "q-3", "TOKACV1", "acervo"), (9804, "q-4", "TOKNAOEXISTE", "visita")):
+            c.execute("INSERT INTO pesquisa_resposta (site_id, resposta_id, respondida_em, sessao, convite, campos, tipo) VALUES (?,?,?,?,?,?,?)",
+                      (sid, rid_t, q, "JM-20261129-1000" if tipo == "visita" else "", conv, campos, tipo))
+        c.commit()
+        ids = {r[0]: r[1] for r in c.execute("SELECT site_id, id FROM pesquisa_resposta")}
+        auth.criar_usuario("Adm Quem", "adm.quem@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op Quem", "op.quem@camp.arq.br", "senha-operador-123", "operador", forcar_troca=False)
+        op = TestClient(app, raise_server_exceptions=False)
+        op.post("/api/auth/login", json={"email": "op.quem@camp.arq.br", "senha": "senha-operador-123"})
+        r0 = op.post(f"/api/pesquisa/respostas/{ids[9801]}/identidade")
+        r0b = op.get("/api/pesquisa/identidade/acessos")
+        ver("operador não vê quem respondeu (403) nem o registro de acessos", r0.status_code == 403 and r0b.status_code == 403 and "marina" not in r0.text.lower(), (r0.status_code, r0b.status_code))
+        n0 = c.execute("SELECT COUNT(*) FROM pesquisa_identidade_acesso").fetchone()[0]
+        ver("tentativa negada não revela nada nem conta como acesso", n0 == 0, n0)
+        x = TestClient(app, raise_server_exceptions=False)
+        x.post("/api/auth/login", json={"email": "adm.quem@camp.arq.br", "senha": "senha-longa-12345"})
+        r1 = x.post(f"/api/pesquisa/respostas/{ids[9801]}/identidade")
+        d1 = r1.json() if r1.status_code == 200 else {}
+        ver("admin: primeiro nome, e-mail, telefone e ingresso de quem comprou, com a visita e a data",
+            d1.get("identificada") and d1.get("nome") == "Marina" and d1.get("email") == "marina.segredo@exemplo.com" and d1.get("telefone") == "11 96666-1234"
+            and d1.get("ingresso") == "ING-QUEM-1" and d1.get("data_visita") == "29/11/2026" and d1.get("hora_visita") == "10:00", d1)
+        ver("resposta não fica em cache do navegador (Cache-Control: no-store) e traz a nota de uso", r1.headers.get("cache-control") == "no-store"
+            and d1.get("nota") == "Use para retornar ao visitante; as respostas são tratadas de forma agregada nos relatórios.", dict(r1.headers))
+        r2 = x.post(f"/api/pesquisa/respostas/{ids[9802]}/identidade").json()
+        ver("resposta sem convite (cartaz/QR): 'Resposta sem convite: não identificada'", r2.get("identificada") is False and r2.get("motivo") == "Resposta sem convite: não identificada", r2)
+        r4 = x.post(f"/api/pesquisa/respostas/{ids[9804]}/identidade").json()
+        ver("convite que o painel não conhece: não identificada", r4.get("identificada") is False and "não identificada" in (r4.get("motivo") or ""), r4)
+        r3 = x.post(f"/api/pesquisa/respostas/{ids[9803]}/identidade").json()
+        ver("acervo: quem baixou (primeiro nome, e-mail, telefone, instituição) pelo convite do download",
+            r3.get("identificada") and r3.get("nome") == "Paulo" and r3.get("email") == "paulo.baixou@exemplo.com" and r3.get("instituicao") == "FAU-USP" and r3.get("tipo") == "acervo", r3)
+        log = [dict(r) for r in c.execute("SELECT * FROM pesquisa_identidade_acesso ORDER BY id")]
+        ver("cada consulta registrada: quem consultou, qual resposta, resultado (4 consultas)",
+            len(log) == 4 and all(l["usuario"] == "Adm Quem" for l in log) and [l["resultado"] for l in log] == ["identificada", "sem_convite", "convite_desconhecido", "identificada"]
+            and log[0]["resposta_id"] == ids[9801] and log[3]["tipo"] == "acervo", log)
+        txt_log = _j.dumps(log, ensure_ascii=False).lower()
+        ver("o registro não guarda o dado revelado (nome, e-mail, telefone, ingresso)", not any(s_ in txt_log for s_ in ("marina", "segredo", "96666", "ing-quem", "paulo", "baixou@")), txt_log[:200])
+        ra = x.get("/api/pesquisa/identidade/acessos").json()
+        ver("Configuração lista os acessos com a nota, sem dado de quem respondeu", len(ra.get("itens") or []) == 4 and ra["itens"][0]["usuario"] == "Adm Quem"
+            and "marina" not in _j.dumps(ra, ensure_ascii=False).lower() and "Use para retornar ao visitante" in ra.get("nota", ""), ra)
+        # ---- nada de identidade nas exportações, no resumo, no alerta nem no log técnico
+        tudo, sts = "", []
+        for rota in ("/api/pesquisa/por-resposta.csv?preset=trimestre", "/api/pesquisa/agregados.csv?preset=trimestre", "/api/pesquisa/respostas.csv?preset=trimestre",
+                     "/api/pesquisa/por-resposta?preset=trimestre", "/api/pesquisa?preset=trimestre", "/api/pesquisa/abertas?preset=trimestre",
+                     "/api/pesquisa/acervo/agregados.csv?preset=trimestre", "/api/pesquisa/acervo/respostas.csv?preset=trimestre", "/api/pesquisa/acervo/abertas?preset=trimestre"):
+            rr = x.get(rota)
+            sts.append(rr.status_code)
+            tudo += f"\n{rota} {rr.status_code} " + rr.text
+        est = pq.avisos_estado(c)
+        rs = pq._respostas(c, "2026-01-01", "2030-01-01")
+        try:
+            tudo += "\n".join(pq.texto_resumo(c, rs, est, _dt_.now(_tz_.utc))) + "\n".join(pq.texto_alerta(c, rs, est))
+        except Exception as e:  # noqa: BLE001
+            tudo += f" (resumo: {type(e).__name__})"
+        try:
+            tudo += "\n".join(str(tuple(r)) for r in c.execute("SELECT * FROM log_tecnico"))
+        except Exception:  # noqa: BLE001
+            pass
+        baixo = tudo.lower()
+        ver("as 9 rotas de exportação e de tela responderam (200) e o resumo/alerta foram montados", sts == [200] * 9 and "(resumo:" not in tudo, sts)
+        ver("CSV (por resposta, indicadores, respostas), telas, resumo, alerta e log técnico sem nome, e-mail, telefone nem ingresso",
+            not any(s_ in baixo for s_ in ("marina", "marina.segredo", "96666", "ing-quem", "paulo", "95555", "fau-usp")), [s_ for s_ in ("marina", "96666", "ing-quem", "paulo", "95555", "fau-usp") if s_ in baixo])
+        c.close()
+        print("\n".join(res))
+
     elif modo == "pesquisa_poucos":
         # CAMP-PESQUISA 30/11/2026 · Rafael, com 2 respostas reais na tela toda "n insuficiente": "já temos dados, mesmo que poucos.. preenche aí".
         # (1) Com n < 5 os números aparecem (contagem, %, média, NPS) com o aviso "poucas"; a comparação com o período anterior e os pontos da
@@ -27808,6 +27896,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Por resposta: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Por resposta: todas as verificações rodaram")
+print("Pesquisa de público: Ver quem respondeu (só admin e master, cada consulta registrada, nada nas exportações)")
+rc, out = rodar("pesquisa_identidade", f"{tmp}/pesquisa_identidade.db")
+if rc != 0: ok(False, f"teste pesquisa_identidade não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Ver quem respondeu: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 12, "Ver quem respondeu: todas as verificações rodaram")
 print("Pesquisa de público: números com poucas respostas e correspondência do formulário publicado (aspectos e impacto em escalas)")
 rc, out = rodar("pesquisa_poucos", f"{tmp}/pesquisa_poucos.db")
 if rc != 0: ok(False, f"teste pesquisa_poucos não rodou -> {out[-1500:]}")

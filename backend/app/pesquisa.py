@@ -1212,6 +1212,113 @@ def ver_abertas(preset: str = "trimestre", de: str = "", ate: str = "", sessao: 
         con.close()
 
 
+# ---------------------------------------------------------------- "Ver quem respondeu" (só admin e master, com registro)
+NOTA_IDENTIDADE = "Use para retornar ao visitante; as respostas são tratadas de forma agregada nos relatórios."
+SEM_CONVITE = "Resposta sem convite: não identificada"
+
+
+def _primeiro_nome(nome) -> str:
+    return (_txt(nome, 80).split(" ") or [""])[0]
+
+
+def _identidade_visita(con, convite: str) -> dict:
+    """Convite → ingresso (comprador) e, se o convite foi de uma pessoa do ingresso, também ela. Só aqui dentro; nunca no log."""
+    c = con.execute("SELECT ingresso_site_id, pessoa_n, sessao FROM pesquisa_convite WHERE token=?", (convite,)).fetchone()
+    if not c:
+        return {"identificada": False, "resultado": "convite_desconhecido", "motivo": "Convite não encontrado no painel: não identificada"}
+    i = con.execute("SELECT * FROM ingresso WHERE site_id=?", (c["ingresso_site_id"],)).fetchone()
+    vz = visita_da_sessao(con, c["sessao"] or "")
+    out = {"identificada": True, "resultado": "identificada", "sessao": c["sessao"] or "", "visita": vz.get("visita", ""),
+           "data_visita": vz.get("data", ""), "hora_visita": vz.get("hora", "")}
+    if not i:
+        return {**out, "identificada": False, "resultado": "convite_desconhecido", "motivo": "Ingresso não está mais no painel: não identificada"}
+    if "anonimizado" in i.keys() and i["anonimizado"]:
+        return {**out, "identificada": False, "resultado": "apagado", "motivo": "Dados apagados a pedido (LGPD): não identificada"}
+    out.update(nome=_primeiro_nome(i["nome"]), email=(i["email"] or "").strip(), telefone=(i["telefone"] or "").strip() if "telefone" in i.keys() else "",
+               ingresso=(i["codigo"] or "") if "codigo" in i.keys() else "", quem="comprador do ingresso")
+    if c["pessoa_n"]:
+        try:
+            p = con.execute("SELECT nome, email, anonimizado FROM ingresso_pessoa WHERE site_id=? AND n=?", (c["ingresso_site_id"], c["pessoa_n"])).fetchone()
+        except Exception:  # noqa: BLE001  (banco sem ingresso por pessoa)
+            p = None
+        if p and not p["anonimizado"]:
+            out["pessoa"] = {"nome": _primeiro_nome(p["nome"]), "email": (p["email"] or "").strip(), "n": c["pessoa_n"]}
+    return out
+
+
+def _identidade_acervo(con, convite: str) -> dict:
+    """Convite do acervo → o download (uso_download) da pessoa."""
+    try:
+        c = con.execute("SELECT uso_id, material, baixado_em FROM pesquisa_acervo_convite WHERE token=?", (convite,)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 273)
+        c = None
+    if not c:
+        return {"identificada": False, "resultado": "convite_desconhecido", "motivo": "Convite não encontrado no painel: não identificada"}
+    u = con.execute("SELECT * FROM uso_download WHERE id=?", (c["uso_id"],)).fetchone()
+    out = {"identificada": True, "resultado": "identificada", "material": c["material"] or "", "baixado_em": c["baixado_em"] or ""}
+    if not u:
+        return {**out, "identificada": False, "resultado": "convite_desconhecido", "motivo": "Download não está mais no painel: não identificada"}
+    if u["anonimizada"] or not (u["email"] or "").strip():
+        return {**out, "identificada": False, "resultado": "apagado", "motivo": "Dados apagados a pedido (LGPD): não identificada"}
+    out.update(nome=_primeiro_nome(u["nome"]), email=(u["email"] or "").strip(), telefone=(u["telefone"] or "").strip(),
+               instituicao=_txt(u["instituicao"], 120), quem="quem baixou o material")
+    return out
+
+
+def identidade(con, rid: int, u: dict) -> dict:
+    """Rafael, 30/11/2026: saber quem deu a nota baixa. Só admin/master (a rota exige). Cada consulta vai para
+    pesquisa_identidade_acesso (quem, quando, qual resposta, resultado), sem o dado revelado. Resposta sem convite (cartaz/QR):
+    "Resposta sem convite: não identificada"."""
+    r = con.execute("SELECT id, convite, COALESCE(tipo,'visita') AS tipo FROM pesquisa_resposta WHERE id=?", (rid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "Resposta não encontrada")
+    tok = (r["convite"] or "").strip()
+    if not tok:
+        out = {"identificada": False, "resultado": "sem_convite", "motivo": SEM_CONVITE}
+    else:
+        out = _identidade_acervo(con, tok) if r["tipo"] == "acervo" else _identidade_visita(con, tok)
+    con.execute("INSERT INTO pesquisa_identidade_acesso (resposta_id, tipo, usuario_id, usuario, resultado) VALUES (?,?,?,?,?)",
+                (rid, r["tipo"], u.get("id"), _txt(u.get("nome") or u.get("email"), 120), out["resultado"]))
+    con.commit()
+    return {**out, "resposta": rid, "tipo": r["tipo"], "nota": NOTA_IDENTIDADE}
+
+
+def acessos_identidade(con, limite: int = 200) -> list:
+    """Registro das consultas (sem nome, e-mail nem telefone de quem respondeu)."""
+    try:
+        rs = list(con.execute("SELECT a.em, a.usuario, a.resposta_id, a.tipo, a.resultado, r.respondida_em, r.sessao FROM pesquisa_identidade_acesso a "
+                              "LEFT JOIN pesquisa_resposta r ON r.id=a.resposta_id ORDER BY a.id DESC LIMIT ?", (limite,)))
+    except Exception:  # noqa: BLE001  (banco sem a migração 276)
+        return []
+    out, cache = [], {}
+    for x in rs:
+        quando = (_dt(x["em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO).strftime("%d/%m/%Y %H:%M")
+        resp = (_dt(x["respondida_em"]).replace(tzinfo=timezone.utc).astimezone(FUSO).strftime("%d/%m/%Y %H:%M") if _dt(x["respondida_em"]) else "")
+        vz = visita_da_sessao(con, x["sessao"], cache) if x["tipo"] != "acervo" and x["sessao"] else {}
+        out.append({"em": quando, "usuario": x["usuario"] or "", "resposta": x["resposta_id"], "tipo": x["tipo"], "resultado": x["resultado"],
+                    "respondida_em": resp, "visita": f"{vz['visita']} · {vz['data']} {vz['hora']}".strip() if vz else ""})
+    return out
+
+
+@router.post("/respostas/{rid}/identidade")
+def ver_identidade(rid: int, u: dict = Depends(auth.exige("admin"))):
+    con = connect()
+    try:
+        corpo = identidade(con, rid, u)
+    finally:
+        con.close()
+    return Response(json.dumps(corpo, ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/identidade/acessos")
+def ver_acessos_identidade(u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        return {"itens": acessos_identidade(con), "nota": NOTA_IDENTIDADE}
+    finally:
+        con.close()
+
+
 class Temas(BaseModel):
     temas: list[str] = []
 
