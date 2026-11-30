@@ -100,6 +100,7 @@ MODOS_RAPIDOS |= {"projetos_camp_guiado"}   # CAMP-PROJ 28/11/2026: página guia
 MODOS_RAPIDOS |= {"projetos_camp"}   # CAMP-PROJ 24/11/2026: Projetos da CAMP (PRONAC a partir do Financeiro, avisos, Home, e-mail diário, orçamento, documentos; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_publico"}   # CAMP-PESQUISA 29/11/2026: pesquisa de público (só quem entrou na portaria, 2 h depois; lembrete; visitas anteriores; indicadores; LGPD; linha própria)
 MODOS_RAPIDOS |= {"pesquisa_acervo"}   # CAMP-PESQUISA-ACERVO 29/11/2026: pesquisa do acervo online (3 h depois do download, 1 por e-mail/90 dias, todos que já baixaram, UMUX, voucher do acervo; linha própria)
+MODOS_RAPIDOS |= {"pesquisa_poucos"}   # CAMP-PESQUISA 30/11/2026: números com poucas respostas + correspondência do formulário publicado
 MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7 dias no convite TR35 (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_por_resposta"}   # CAMP-PESQUISA 30/11/2026: visita e data por resposta, sem nome (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
@@ -20508,7 +20509,7 @@ def filho(modo):
         ver("UMUX-Lite = média de ((p13−1)+(p14−1))/8×100 = 72,9", ind["umux"]["valor"] == 72.9, ind["umux"])
         ver("NPS do acervo: 3 promotores, 1 neutro, 2 detratores → 16,7; atendeu média 3,83 e % 4–5 = 66,7; contato sim 50%",
             ind["nps"]["valor"] == 16.7 and ind["atendeu"]["media"] == 3.83 and ind["atendeu"]["pct45"] == 66.7 and ind["contato"]["pct"] == 50.0 and ind["taxa_resposta"]["pct"] == 60.0, (ind["nps"], ind["atendeu"], ind["contato"]))
-        ver("n < 5: n insuficiente", pa.calcular(RS[:3])["umux"]["valor"] is None and pa.calcular(RS[:3])["nps"]["valor"] is None)
+        ver("n < 5: números aparecem com o aviso 'poucas'", pa.calcular(RS[:3])["umux"]["valor"] is not None and pa.calcular(RS[:3])["nps"]["valor"] is not None and pa.calcular(RS[:3])["poucas"])
         # "todos que já baixaram": simular e enviar
         c.execute("UPDATE configuracao SET valor='0' WHERE chave='pesquisa_acervo.envio_ativo'")
         c.execute("INSERT INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','x',1) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor"); c.commit()
@@ -20607,7 +20608,7 @@ def filho(modo):
         ver("dificuldade: base sem 'Prefiro não responder' (5), alguma = 2 → 40%", ind["dificuldade"]["n"] == 5 and ind["dificuldade"]["alguma"] == 2 and ind["dificuldade"]["pct"] == 40.0, ind["dificuldade"])
         ver("voltaria (q19 4–5) = 50% e taxa de resposta 4/10 = 40%", ind["voltaria"]["pct45"] == 50.0 and ind["taxa_resposta"]["pct"] == 40.0)
         poucos = pq.calcular([R(q1=5, q3=10), R(q1=1, q3=0)])
-        ver("n < 5: 'n insuficiente' (nenhum percentual nem média)", poucos["insuficiente"] and poucos["satisfacao"]["media"] is None and poucos["nps"]["valor"] is None and poucos["satisfacao"]["pct45"] is None, poucos["nps"])
+        ver("n < 5: números aparecem (média 3, NPS 0, 50% 4–5) com o aviso 'poucas'", poucos["poucas"] and poucos["satisfacao"]["media"] == 3.0 and poucos["nps"]["valor"] == 0.0 and poucos["satisfacao"]["pct45"] == 50.0, poucos["nps"])
         ver("trechos sem dado pessoal (e-mail, telefone, nome)", pq.limpar_pii("Falei com Maria Fernanda Souza, joao@ex.com, (11) 98888-7777, na Residência João Marino") == "Falei com [nome], [e-mail], [telefone], na Residência João Marino",
             pq.limpar_pii("Falei com Maria Fernanda Souza, joao@ex.com, (11) 98888-7777, na Residência João Marino"))
         # ---- busca no site: incremental, uma vez só, aprende a chave do Tally
@@ -20735,6 +20736,92 @@ def filho(modo):
         ig._gravar(c, {"id": 990, "data": "2026-11-20", "hora": "10:00", "situacao": "pago", "pessoas": 1, "entraram": 1, "entrada_em": "2026-11-20T13:05:00Z", "ultima_entrada_em": "2026-11-20T13:06:00Z"})
         ver("ingressos: entrada_em e ultima_entrada_em vindos do site ficam guardados", tuple(c.execute("SELECT entrada_em, ultima_entrada_em FROM ingresso WHERE site_id=990").fetchone()) == ("2026-11-20 13:05:00", "2026-11-20 13:06:00"))
         for l in res: print(l)
+    elif modo == "pesquisa_poucos":
+        # CAMP-PESQUISA 30/11/2026 · Rafael, com 2 respostas reais na tela toda "n insuficiente": "já temos dados, mesmo que poucos.. preenche aí".
+        # (1) Com n < 5 os números aparecem (contagem, %, média, NPS) com o aviso "poucas"; a comparação com o período anterior e os pontos da
+        # série continuam só a partir de n_min. (2) O formulário publicado (Tally jePYea) tem aspectos e impacto como escalas separadas
+        # ("Acolhimento e recepção"...), e o mapa padrão esperava uma matriz com outros textos: tudo caía em "sem correspondência".
+        # Formato igual ao que o site guarda (key question_<id> do Tally, rótulo, tipo, valor); rótulos e ids do formulário publicado.
+        init_db(); _aplicar_migracoes_real()
+        import json as _j
+        from datetime import datetime as _dt_, timedelta as _td_, timezone as _tz_
+        from fastapi.testclient import TestClient
+        from app import auth, pesquisa as pq, pesquisa_acervo as pa
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        def VIVO(q1, acolh, med, cont, cons, q3, ampliou, valoriza, faixa, sem_chave=False):
+            L = [("BAZKPR", "1. Qual é seu nível de satisfação geral com a visita?", "LINEAR_SCALE", q1),
+                 ("LvXg0j", "Acolhimento e recepção", "LINEAR_SCALE", acolh), ("pRGMVq", "Mediação e condução da visita", "LINEAR_SCALE", med),
+                 ("1DMxEQ", "Conteúdo e informações apresentadas", "LINEAR_SCALE", cont), ("JXLg04", "Conservação e apresentação da casa", "LINEAR_SCALE", cons),
+                 ("vE4rQl", "3. De 0 a 10, qual a probabilidade de você recomendar esta visita a um amigo ou familiar?", "LINEAR_SCALE", q3),
+                 ("LvXzQl", "5. Você encontrou alguma dificuldade de acesso ou participação?", "CHECKBOXES", ["Não"]),
+                 ("pRGdl8", "Se houve dificuldade, conte o que aconteceu.", "TEXTAREA", ""),
+                 ("1DMk11", "6. Qual é sua faixa etária?", "MULTIPLE_CHOICE", [faixa]),
+                 ("MvLD9k", "7. Em qual município, estado e país você reside?", "INPUT_TEXT", "São Paulo"),
+                 ("JXLdaK", "Estado", "INPUT_TEXT", "SP"), ("gYLeyD", "País", "INPUT_TEXT", "Brasil"),
+                 ("8AGzvz", "9. Qual é sua relação com a arquitetura e o patrimônio cultural?", "CHECKBOXES", ["Entusiasta de arquitetura e patrimônio"]),
+                 ("dKlNLd", "12. Como soube especificamente da visita à Residência João Marino?", "MULTIPLE_CHOICE", ["Instagram ou outras redes sociais"]),
+                 ("yjxGDB", "A visita ampliou meu conhecimento sobre a arquitetura moderna paulista", "LINEAR_SCALE", ampliou),
+                 ("8AGWeO", "Passei a valorizar mais a preservação de casas e acervos de arquitetura", "LINEAR_SCALE", valoriza),
+                 ("GXLKNL", "17. O que poderíamos melhorar ou oferecer em futuras visitas?", "TEXTAREA", "Mais tempo na casa")]
+            return [{"key": "" if sem_chave else "question_" + q, "rotulo": r, "tipo": t, "valor": v} for q, r, t, v in L]
+        v, sobra = pq.normalizar(VIVO(3, 1, 3, 3, 5, 5, 2, 5, "25 a 34 anos"))
+        ver("formulário publicado: os 4 aspectos (escalas separadas) entram em q2_* — acolhimento 1, mediação 3, conteúdo 3, conservação 5",
+            (v.get("q2_recepcao"), v.get("q2_mediacao"), v.get("q2_informacoes"), v.get("q2_conservacao")) == (1, 3, 3, 5), v)
+        ver("formulário publicado: as 2 afirmações de impacto entram em q18_conhecimento (2) e q18_preservacao (5)",
+            (v.get("q18_conhecimento"), v.get("q18_preservacao")) == (2, 5), v)
+        ver("município (pergunta 7), estado, país, relação (9), como soube (12) e o que melhorar (17) pela chave do Tally; nada sem correspondência",
+            v.get("q7_municipio") == "São Paulo" and v.get("q7_estado") == "SP" and v.get("q10") and v.get("q14") and v.get("q20") == "Mais tempo na casa" and not sobra, (v, sobra))
+        v2, sobra2 = pq.normalizar(VIVO(3, 1, 3, 3, 5, 5, 2, 5, "25 a 34 anos", sem_chave=True))
+        ver("sem a chave (só o texto da pergunta) dá o mesmo resultado", v2 == v and not sobra2, (v2, sobra2))
+        vm, _ = pq.normalizar([{"key": "x", "rotulo": "2. Como você avalia os seguintes aspectos da visita?", "tipo": "MATRIX",
+                                "valor": {"Recepção e atendimento da equipe": "4 · Bom", "Conforto e condições de acesso": "5"}}])
+        ver("respostas antigas (matriz com os textos de antes) continuam valendo", vm.get("q2_recepcao") == 4 and vm.get("q2_acesso") == 5, vm)
+        # ---- duas respostas reais guardadas → painel (o mesmo caminho da tela, do CSV e do relatório)
+        c = connect()
+        agora = _dt_.now(_tz_.utc).replace(tzinfo=None)
+        for i, args in enumerate(((3, 1, 3, 3, 5, 5, 2, 5, "25 a 34 anos"), (5, 5, 5, 5, 5, 10, 5, 5, "25 a 34 anos"))):
+            c.execute("INSERT INTO pesquisa_resposta (site_id, resposta_id, respondida_em, sessao, convite, campos, tipo) VALUES (?,?,?,?,?,?, 'visita')",
+                      (9900 + i, f"pp-{i}", (agora - _td_(days=1, minutes=i)).strftime("%Y-%m-%d %H:%M:%S"), "JM-20261129-1000", f"cv{i}", _j.dumps(VIVO(*args))))
+        c.commit()
+        p = pq.painel(c, "trimestre")
+        a = p["atual"]
+        ver("n = 2: satisfação média 4,0 e 50% deram 4 ou 5 (antes: n insuficiente)", a["n"] == 2 and a["satisfacao"]["media"] == 4.0 and a["satisfacao"]["pct45"] == 50.0, a["satisfacao"])
+        ver("n = 2: NPS aparece (1 promotor, 1 detrator → 0)", a["nps"]["valor"] == 0.0 and a["nps"]["pct_promotores"] == 50.0, a["nps"])
+        ver("aviso de poucas respostas ligado (n < 5)", a.get("poucas") and p["n_min"] == 5, (a.get("poucas"), p["n_min"]))
+        asp = {x["chave"]: x for x in a["aspectos"]}
+        ver("aspectos = os 4 do formulário publicado, com média (acolhimento 3,0 de 2 respostas); os antigos sem resposta não aparecem",
+            list(asp) == ["q2_recepcao", "q2_mediacao", "q2_informacoes", "q2_conservacao"] and asp["q2_recepcao"]["media"] == 3.0 and asp["q2_recepcao"]["n"] == 2
+            and asp["q2_recepcao"]["rotulo"] == "Acolhimento e recepção", a["aspectos"])
+        imp = {x["chave"]: x for x in a["impacto"]}
+        ver("impacto = as 2 afirmações publicadas, com distribuição e % concorda (ampliou: 50%)", list(imp) == ["q18_conhecimento", "q18_preservacao"]
+            and imp["q18_conhecimento"]["concorda"] == 50.0 and imp["q18_preservacao"]["concorda"] == 100.0, a["impacto"])
+        fx = next(d for d in a["distribuicoes"] if d["chave"] == "q6")
+        ver("faixa etária com barra e percentual (25 a 34: 2 = 100%)", next(i for i in fx["itens"] if i["rotulo"] == "25 a 34 anos")["pct"] == 100.0, fx["itens"])
+        ver("'Voltaria' e 'Como conheceu a CAMP' saíram do formulário: marcados como não perguntados (somem da tela)",
+            a["voltaria"].get("perguntado") is False and a["canais"]["q13"].get("perguntado") is False and a["canais"]["q14"].get("perguntado") is True, (a["voltaria"], a["canais"]["q13"]["n"]))
+        ver("série: ponto da semana com 2 respostas fica sem valor (linha só com 5 ou mais)", all(pt["satisfacao"] is None for pt in p["serie"]["pontos"]), p["serie"]["pontos"][-2:])
+        ver("comparação com o período anterior: nenhuma com poucas respostas", all(x is None for x in p["deltas"].values()), p["deltas"])
+        rec = [x["recepcao"] for x in pq.por_resposta(c, "trimestre")["itens"]]
+        ver("coluna Recepção de cada resposta = Acolhimento e recepção (1 e 5)", sorted(rec, key=str) == [1, 5], rec)
+        # ---- CSV e config
+        csv = "\n".join(";".join(map(str, l)) for l in pq._linhas_agregadas(p))
+        ver("CSV de indicadores: números (não 'n insuficiente') e a linha de aviso", "n insuficiente" not in csv and "poucas respostas (n=2)" in csv and "Satisfação geral (média 1–5);4,0" in csv, csv[:300])
+        c.execute("INSERT INTO configuracao (chave, valor, descricao) VALUES ('pesquisa_n_min','2','x') ON CONFLICT(chave) DO UPDATE SET valor='2'"); c.commit()
+        p2 = pq.painel(c, "trimestre")
+        ver("config pesquisa_n_min = 2: série volta a ter ponto e o aviso some", p2["n_min"] == 2 and not p2["atual"].get("poucas") and any(pt["satisfacao"] == 4.0 for pt in p2["serie"]["pontos"]), p2["n_min"])
+        c.execute("DELETE FROM configuracao WHERE chave='pesquisa_n_min'"); c.commit()
+        # ---- acervo: o mesmo comportamento
+        M = _j.loads((RAIZ / "backend" / "app" / "pesquisa_acervo_mapa_padrao.json").read_text(encoding="utf-8"))["campos"]
+        def AC(a3, a16): return [{"key": M["a3"]["webhook_key"], "rotulo": M["a3"]["label"], "tipo": "LINEAR_SCALE", "valor": a3},
+                                 {"key": M["a16"]["webhook_key"], "rotulo": M["a16"]["label"], "tipo": "LINEAR_SCALE", "valor": a16}]
+        ra = [{"v": pa.normalizar(AC(a3, a16))[0], "dia": agora.date()} for a3, a16 in ((4, 9), (2, 5))]
+        ia = pa.calcular(ra)
+        ver("acervo com 2 respostas: atendeu média 3,0 e NPS 0 aparecem, com o aviso", ia["atendeu"]["media"] == 3.0 and ia["nps"]["valor"] == 0.0 and ia.get("poucas"), (ia["atendeu"], ia["nps"]))
+        c.close()
+        print("\n".join(res))
+
     elif modo == "pesquisa_prazo":
         # CAMP-MELHORIAS-25 29/11/2026 · Rafael decidiu 7 dias para responder no convite da visita (TR35/TR36: {{prazo_resposta}} = "até dd/mm").
         # A migração 275 só troca o padrão antigo (0/vazio); um valor escolhido na tela fica. Site FALSO (nada sai).
@@ -27721,6 +27808,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Por resposta: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Por resposta: todas as verificações rodaram")
+print("Pesquisa de público: números com poucas respostas e correspondência do formulário publicado (aspectos e impacto em escalas)")
+rc, out = rodar("pesquisa_poucos", f"{tmp}/pesquisa_poucos.db")
+if rc != 0: ok(False, f"teste pesquisa_poucos não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Poucas respostas: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 17, "Poucas respostas: todas as verificações rodaram")
 print("Pesquisa da visita: prazo de 7 dias para responder no convite TR35 (migração 275 só troca o padrão antigo)")
 rc, out = rodar("pesquisa_prazo", f"{tmp}/pesquisa_prazo.db")
 if rc != 0: ok(False, f"teste pesquisa_prazo não rodou -> {out[-1500:]}")

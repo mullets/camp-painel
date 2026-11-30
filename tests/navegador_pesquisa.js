@@ -4,7 +4,7 @@
 //  [A] só admin/master: operador recebe "Sem acesso"; Ingressos e Relatórios levam à tela
 //  [B] sem respostas: a tela explica como as respostas chegam (nenhum dado de exemplo)
 //  [C] Sincronizar agora: números do topo (n, satisfação, NPS com a barra dividida, comparação ▲/▼), gráficos SVG com título/aria e "Ver como tabela"
-//  [D] filtros no endereço (período, sessão, comparar) e recarregar mantém; sessão com poucas respostas mostra "n insuficiente"
+//  [D] filtros no endereço (período, sessão, comparar) e recarregar mantém; sessão com poucas respostas mostra os números com o aviso "Poucas respostas"
 //  [E] Respostas abertas: busca, "Só detratores", tema marcado à mão fica gravado
 //  [F] Convites: Enviar para visitas anteriores simula (e-mails mascarados, nada sai) e depois envia só a quem entrou pela portaria
 //  [G] Gerar relatório: página A4 com CAMP, período, n, método e limites, trechos sem e-mail/telefone (PDF e PNG)
@@ -126,7 +126,8 @@ con.execute("INSERT OR REPLACE INTO ingresso_pessoa (site_id,n,nome,email,tipo,e
     chk(await P.inputValue('#pq-preset') === 'ano' && !(await P.isChecked('#pq-comp')), '[D] recarregar mantém o período e o "comparar"');
     const umaSessao = await P.$eval('#pq-sessao', s => [...s.options].map(o => o.value).filter(Boolean).pop());
     await P.selectOption('#pq-sessao', umaSessao); await P.waitForTimeout(700);
-    chk(/n insuficiente/.test(await P.locator('#pq-resultados .pq-kpis').textContent()) && /s=/.test(await P.evaluate(() => location.hash)), '[D] sessão com poucas respostas: "n insuficiente" (nenhum percentual) e s= no endereço');
+    chk(/Poucas respostas \(n=\d\)/.test(await P.locator('#pq-resultados .pq-aviso').textContent().catch(() => '')) && /\d/.test(await P.locator('#pq-resultados .pq-kpi .v').nth(1).textContent()) && /s=/.test(await P.evaluate(() => location.hash)),
+      '[D] sessão com poucas respostas: os números aparecem com o aviso "Poucas respostas (n=…)" e s= no endereço');
     await P.selectOption('#pq-sessao', ''); await P.check('#pq-comp'); await P.selectOption('#pq-preset', 'trimestre'); await P.waitForTimeout(700);
     // ---------------- [E] respostas abertas ----------------
     await P.click('[data-pq-aba="abertas"]');
