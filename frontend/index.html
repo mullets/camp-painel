@@ -3011,6 +3011,8 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
 .pq-linha .ult{fill:var(--ink);font-weight:600}
 .pq-duas{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .pq-duas h4{margin:0 0 8px;font-size:var(--fs-sm);color:var(--ink2);font-weight:600}
+.pq-aviso{margin:0 0 12px;padding:8px 12px;border-left:3px solid var(--amber);background:var(--surface);color:var(--ink2);font-size:var(--fs-sm)}
+.pq-poucas{color:var(--ink2);font-style:italic}
 .pq-vazio{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);padding:22px 24px;max-width:860px}
 .pq-vazio h2{margin:0 0 8px;font-size:var(--fs-lg)}
 .pq-vazio ol{margin:8px 0 0;padding-left:20px;color:var(--ink2)}
@@ -11780,12 +11782,16 @@ const PAT_ASS={authorized:'ativa',pending:'aguardando o cartão',paused:'pausada
 function patPagTxt(x){if(x.consulta)return 'combinar com a equipe';if(x.modalidade==='mensal')return `${x.meses_pagos||0} de 12 mensalidades`+(x.assinatura_status?` · assinatura ${patAss(x.assinatura_status)}`:'');return x.valor_pago?'pago à vista':'à vista'+(x.cobranca_situacao?` · ${x.cobranca_situacao}`:'')}
 /* ---------- CAMP-PESQUISA (29/11/2026): Pesquisa de público (Rafael: "onde ficam os resultados, gráficos de público etc., bem bom pra relatórios").
    Só admin e master. Gráficos em SVG próprio (sem biblioteca), cada um com título, aria e "Ver como tabela". Estado dos filtros no endereço
-   (#pesquisa/<aba>?p=&de=&ate=&s=&c=). n < 5: "n insuficiente", nunca percentual. Respostas falsas só nos testes (tests/pesquisa_semente.py). */
+   (#pesquisa/<aba>?p=&de=&ate=&s=&c=). 30/11/2026 (Rafael: "já temos dados, mesmo que poucos.. preenche aí"): os números
+   aparecem sempre que há resposta; com n < n_min (padrão 5) vai o aviso "poucas respostas" e não há comparação nem ponto na série. Respostas falsas só nos testes (tests/pesquisa_semente.py). */
 const PQ={f:{p:'trimestre',de:'',ate:'',s:'',c:1},aba:'resultados',d:null,ab:{q:'',nota:'',tema:''},tipo:'visita',acAba:'resultados'};
 const PQ_ABAS=['resultados','abertas','convites','mapa','config'];
 const PQA_ABAS=['resultados','abertas','contatos','convites','config'];
 const pqN=v=>v==null?'—':fmtNum(v,0);
-const pqP=v=>v==null?'n insuficiente':fmtNum(v,1)+'%';
+const pqP=v=>v==null?'—':fmtNum(v,1)+'%';
+const pqNM=()=>((PQ.tipo==='acervo'?PQ.dA:PQ.d)||{}).n_min||5;
+function pqPoucas(n){return n>0&&n<pqNM()?` · <span class="pq-poucas">poucas respostas (n=${n}): ainda é só um indício</span>`:''}
+function pqAviso(n,nm){return n>0&&n<nm?`<p class="pq-aviso"><b>Poucas respostas (n=${n}):</b> ainda é só um indício. Os números aparecem; a comparação com o período anterior e a linha do tempo começam com ${nm} respostas.</p>`:''}
 const pqDt=s=>s?s.split('-').reverse().join('/'):'';
 function pqLerEndereco(){const h=location.hash.slice(1);const [rota,qs]=h.split('?');const a=(rota||'').split('/')[1]||'';if(PQ_ABAS.includes(a))PQ.aba=a;
   try{const u=new URLSearchParams(qs||'');if(u.get('p'))PQ.f.p=u.get('p');PQ.f.de=u.get('de')||'';PQ.f.ate=u.get('ate')||'';PQ.f.s=u.get('s')||'';if(u.has('c'))PQ.f.c=u.get('c')==='0'?0:1;PQ.tipo=u.get('t')==='acervo'?'acervo':'visita';if(PQA_ABAS.includes(u.get('a')))PQ.acAba=u.get('a')}catch(_){}}
@@ -11808,7 +11814,7 @@ function pqCarregarAba(){if(PQ.tipo==='acervo'){pqaCarregar();return}if(PQ.aba==
 function pqFig(id,titulo,sub,grafico,tabela,cls=''){return `<figure class="pq-fig ${cls}" data-pq-fig="${id}"><header><div><h3 id="pqf-${id}">${escHtml(titulo)}</h3>${sub?`<p>${sub}</p>`:''}</div><button type="button" class="btn" data-pq-tab="${id}" aria-pressed="false">Ver como tabela</button></header><div class="pq-g" role="img" aria-labelledby="pqf-${id}">${grafico}</div><div class="pq-t" hidden>${tabela}</div></figure>`}
 function pqBarraSVG(pct,cls='pq-val',titulo=''){const w=Math.max(0,Math.min(100,+pct||0));return `<svg class="pq-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="pq-trk" x="0" y="0" width="100" height="10"/>${w?`<rect class="${cls}" x="0" y="0" width="${w.toFixed(2)}" height="10">${titulo?`<title>${escHtml(titulo)}</title>`:''}</rect>`:''}</svg>`}
 function pqBarras(itens,o={}){if(!itens||!itens.length)return '<p class="help">Sem respostas nesta pergunta no período.</p>';
-  const max=o.max||100;return `<div class="pq-rows">${itens.map(i=>{const v=o.campo?i[o.campo]:i.pct;const txt=o.fmt?o.fmt(i):(v==null?'n insuf.':fmtNum(v,1)+'%');
+  const max=o.max||100;return `<div class="pq-rows">${itens.map(i=>{const v=o.campo?i[o.campo]:i.pct;const txt=o.fmt?o.fmt(i):(v==null?'—':fmtNum(v,1)+'%');
     return `<div class="pq-row"><span class="pq-lab" title="${escHtml(i.texto||i.rotulo)}">${escHtml(i.rotulo)}</span>${pqBarraSVG(v==null?0:100*v/max,'pq-val',`${i.rotulo}: ${txt}`)}<span class="pq-num">${txt} <small>(${pqN(o.nCampo?i[o.nCampo]:i.n)})</small></span></div>`}).join('')}</div>`}
 function pqTabela(cab,linhas){const num=cab.map((_,i)=>i>0&&linhas.length>0&&linhas.every(l=>l[i]==null||typeof l[i]==='number'||/^(—|n insuficiente|-?[\d.,]+%?)$/.test(String(l[i]))));
   return `<table><thead><tr>${cab.map((c,i)=>`<th${num[i]?' class="n"':''}>${escHtml(c)}</th>`).join('')}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.map((c,i)=>`<td${num[i]?' class="n"':''}>${escHtml(c==null?'—':String(c))}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
@@ -11826,17 +11832,17 @@ function pqLinha(pontos,campo,o={}){const W=640,H=200,L=40,R=44,T=12,B=28;const 
   return `<svg class="pq-linha" viewBox="0 0 ${W} ${H}" aria-hidden="true"><line class="eixo" x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}"/>${g}<path class="serie" d="${d}"/>${pts}${lu}</svg>`}
 
 /* ---- números do topo ---- */
-function pqDelta(k,unid){const d=PQ.d;if(PQ.semDelta||!d||!d.deltas||!PQ.f.c)return '';const v=d.deltas[k];if(v==null)return `<span class="d">sem comparação (n insuficiente)</span>`;
+function pqDelta(k,unid){const d=PQ.d;if(PQ.semDelta||!d||!d.deltas||!PQ.f.c)return '';const v=d.deltas[k];if(v==null)return `<span class="d">sem comparação (menos de ${pqNM()} respostas)</span>`;
   const s=v>0?'▲':v<0?'▼':'=';return `<span class="d"><b>${s} ${fmtNum(Math.abs(v),k==='satisfacao_media'?2:1)}${unid}</b> em relação a ${pqDt(d.anterior.de)}–${pqDt(d.anterior.ate)}</span>`}
 function pqKpi(l,v,sub,base,delta){return `<div class="pq-kpi"><span class="l">${l}</span><span class="v">${v}</span>${sub?`<span class="b">${sub}</span>`:''}${delta||''}<span class="b">${base}</span></div>`}
-function pqKpis(a){const ins='<span class="ins">n insuficiente</span>';const npsV=a.nps.valor;
-  const nb=a.nps.n>=5?pqEmpilhada([a.nps.pct_detratores,a.nps.pct_neutros,a.nps.pct_promotores],['Detratores (0–6)','Neutros (7–8)','Promotores (9–10)'],'NPS'):'';
+function pqKpis(a){const ins='<span class="ins">sem respostas</span>';const npsV=a.nps.valor;
+  const nb=a.nps.n>=1?pqEmpilhada([a.nps.pct_detratores,a.nps.pct_neutros,a.nps.pct_promotores],['Detratores (0–6)','Neutros (7–8)','Promotores (9–10)'],'NPS'):'';
   return `<div class="pq-kpis">
   ${pqKpi('Respostas',pqN(a.n),'respostas válidas no período','sem testes nem resposta repetida do mesmo convite',pqDelta('n',''))}
   ${pqKpi('Satisfação geral',a.satisfacao.media==null?ins:fmtNum(a.satisfacao.media,2)+'<small>de 5</small>',a.satisfacao.pct45==null?'':pqP(a.satisfacao.pct45)+' deram 4 ou 5','n '+pqN(a.satisfacao.n),pqDelta('satisfacao_media',''))}
-  ${pqKpi('NPS (recomendaria)',npsV==null?ins:fmtNum(npsV,0),nb+(a.nps.n>=5?`<span>${pqP(a.nps.pct_promotores)} promotores · ${pqP(a.nps.pct_neutros)} neutros · ${pqP(a.nps.pct_detratores)} detratores</span>`:''),'n '+pqN(a.nps.n),pqDelta('nps',' pontos'))}
-  ${pqKpi('Taxa de resposta',a.taxa_resposta&&a.taxa_resposta.pct!=null?pqP(a.taxa_resposta.pct):ins,a.taxa_resposta?`${pqN(a.taxa_resposta.respondidos)} de ${pqN(a.taxa_resposta.convites)} convites`:'','convites enviados no período',pqDelta('taxa_resposta',' p.p.'))}
-  ${pqKpi('Voltaria a uma atividade',a.voltaria.pct45==null?ins:pqP(a.voltaria.pct45),'deram 4 ou 5 (de 1 a 5)','n '+pqN(a.voltaria.n),pqDelta('voltaria',' p.p.'))}
+  ${pqKpi('NPS (recomendaria)',npsV==null?ins:fmtNum(npsV,0),nb+(a.nps.n>=1?`<span>${pqP(a.nps.pct_promotores)} promotores · ${pqP(a.nps.pct_neutros)} neutros · ${pqP(a.nps.pct_detratores)} detratores</span>`:''),'n '+pqN(a.nps.n),pqDelta('nps',' pontos'))}
+  ${pqKpi('Taxa de resposta',a.taxa_resposta&&a.taxa_resposta.pct!=null?pqP(a.taxa_resposta.pct):'<span class="ins">sem convites no período</span>',a.taxa_resposta?`${pqN(a.taxa_resposta.respondidos)} de ${pqN(a.taxa_resposta.convites)} convites`:'','convites enviados no período',pqDelta('taxa_resposta',' p.p.'))}
+  ${a.voltaria.perguntado===false?'':pqKpi('Voltaria a uma atividade',a.voltaria.pct45==null?ins:pqP(a.voltaria.pct45),'deram 4 ou 5 (de 1 a 5)','n '+pqN(a.voltaria.n),pqDelta('voltaria',' p.p.'))}
   ${pqKpi('Alguma dificuldade de acesso',a.dificuldade.pct==null?ins:pqP(a.dificuldade.pct),`${pqN(a.dificuldade.alguma)} pessoas`,'n '+pqN(a.dificuldade.n)+' (sem "Prefiro não responder")',pqDelta('dificuldade',' p.p.'))}
   </div>`}
 
@@ -11847,22 +11853,24 @@ function pqVazio(d){return `<div class="pq-vazio"><h2>Ainda não há respostas d
   <p class="help">Veja o passo a passo em docs/pesquisa-visita-tally.md. Nada de dado de exemplo aparece aqui: só respostas reais.</p></div>`}
 function pqRenderResultados(d){const a=d.atual,el=document.getElementById('pq-resultados');
   if(!d.total_guardadas){el.innerHTML=pqVazio(d);return}
-  const sat=pqFig('sat','Satisfação geral ao longo do tempo',`Média de 1 a 5 por ${d.serie.escala==='mes'?'mês':'semana'}; pontos com menos de 5 respostas ficam de fora`,pqLinha(d.serie.pontos,'satisfacao',{min:1,max:5,ticks:[1,2,3,4,5],casas:2}),pqTabela(['Período','Respostas','Média'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.satisfacao==null?'n insuficiente':fmtNum(p.satisfacao,2)])));
-  const nps=pqFig('npst','NPS ao longo do tempo',`De −100 a 100 por ${d.serie.escala==='mes'?'mês':'semana'}`,pqLinha(d.serie.pontos,'nps',{min:-100,max:100,ticks:[-100,-50,0,50,100],casas:0}),pqTabela(['Período','Respostas','NPS'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.nps==null?'n insuficiente':fmtNum(p.nps,0)])));
-  const asp=pqFig('asp','Aspectos da visita','Média de 1 a 5; entre parênteses, quantos avaliaram. "Não se aplica" fica fora da média',pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})+`<p class="help">Não se aplica: ${a.aspectos.map(x=>`${escHtml(x.rotulo)} ${x.na}`).join(' · ')}</p>`,
-    pqTabela(['Aspecto','Média','% 4 e 5','Avaliaram','Não se aplica'],a.aspectos.map(x=>[x.texto,x.media==null?'n insuficiente':fmtNum(x.media,2),pqP(x.pct45),x.n,x.na])),'larga');
+  const sat=pqFig('sat','Satisfação geral ao longo do tempo',`Média de 1 a 5 por ${d.serie.escala==='mes'?'mês':'semana'}; pontos com menos de ${d.n_min||5} respostas ficam de fora`,pqLinha(d.serie.pontos,'satisfacao',{min:1,max:5,ticks:[1,2,3,4,5],casas:2}),pqTabela(['Período','Respostas','Média'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.satisfacao==null?'—':fmtNum(p.satisfacao,2)])));
+  const nps=pqFig('npst','NPS ao longo do tempo',`De −100 a 100 por ${d.serie.escala==='mes'?'mês':'semana'}`,pqLinha(d.serie.pontos,'nps',{min:-100,max:100,ticks:[-100,-50,0,50,100],casas:0}),pqTabela(['Período','Respostas','NPS'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.nps==null?'—':fmtNum(p.nps,0)])));
+  const asp=pqFig('asp','Aspectos da visita','Média de 1 a 5; entre parênteses, quantos avaliaram. "Não se aplica" fica fora da média'+pqPoucas(Math.max(0,...a.aspectos.map(x=>x.n))),pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'—':fmtNum(i.media,2)})+`<p class="help">Não se aplica: ${a.aspectos.map(x=>`${escHtml(x.rotulo)} ${x.na}`).join(' · ')}</p>`,
+    pqTabela(['Aspecto','Média','% 4 e 5','Avaliaram','Não se aplica'],a.aspectos.map(x=>[x.texto,x.media==null?'—':fmtNum(x.media,2),pqP(x.pct45),x.n,x.na])),'larga');
   const RI=['Discordo totalmente','Discordo','Neutro','Concordo','Concordo totalmente'];
-  const imp=pqFig('imp','Impacto da visita','Distribuição das respostas (100% de quem avaliou); "Não sei avaliar" fica fora',a.impacto.map(x=>`<div class="pq-stk"><span class="pq-lab" title="${escHtml(x.texto)}">${escHtml(x.rotulo)}</span>${x.n>=5?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">n insuficiente</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')+pqLegenda(RI),
+  const imp=pqFig('imp','Impacto da visita','Distribuição das respostas (100% de quem avaliou); "Não sei avaliar" fica fora'+pqPoucas(Math.max(0,...a.impacto.map(x=>x.n))),a.impacto.map(x=>`<div class="pq-stk"><span class="pq-lab" title="${escHtml(x.texto)}">${escHtml(x.rotulo)}</span>${x.n>=1?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">sem respostas</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')+pqLegenda(RI),
     pqTabela(['Afirmação',...RI,'% concorda','n','Não sei avaliar'],a.impacto.map(x=>[x.texto,...x.dist,pqP(x.concorda),x.n,x.nao_sei])),'larga');
-  const dist=a.distribuicoes.map(dd=>pqFig('d-'+dd.chave,dd.titulo,`${dd.multipla?'Várias respostas por pessoa; % sobre quem respondeu':'% sobre quem respondeu'} · n ${pqN(dd.n)}${dd.prefiro_nao?` · ${dd.prefiro_nao} preferiram não responder`:''}`,pqBarras(dd.itens),pqTabela(['Resposta','%','Respostas'],dd.itens.map(i=>[i.rotulo,pqP(i.pct),i.n])))).join('');
+  const dist=a.distribuicoes.map(dd=>pqFig('d-'+dd.chave,dd.titulo,`${dd.multipla?'Várias respostas por pessoa; % sobre quem respondeu':'% sobre quem respondeu'} · n ${pqN(dd.n)}${dd.prefiro_nao?` · ${dd.prefiro_nao} preferiram não responder`:''}${pqPoucas(dd.n)}`,pqBarras(dd.itens),pqTabela(['Resposta','%','Respostas'],dd.itens.map(i=>[i.rotulo,pqP(i.pct),i.n])))).join('');
   const c13=a.canais.q13,c14=a.canais.q14;
-  const can=pqFig('canais','Como conheceu a CAMP × como soube da visita',`n ${pqN(c13.n)} e ${pqN(c14.n)}`,`<div class="pq-duas"><div><h4>Como conheceu a CAMP</h4>${pqBarras(c13.itens)}</div><div><h4>Como soube da visita</h4>${pqBarras(c14.itens)}</div></div>`,
+  const so14=c13.perguntado===false;   /* "Como conheceu a CAMP" saiu do formulário publicado: só aparece se tiver resposta antiga */
+  const can=so14?pqFig('canais','Como soube da visita',`% sobre quem respondeu · n ${pqN(c14.n)}${pqPoucas(c14.n)}`,pqBarras(c14.itens),pqTabela(['Canal','%','Respostas'],c14.itens.map(i=>[i.rotulo,pqP(i.pct),i.n]))):
+    pqFig('canais','Como conheceu a CAMP × como soube da visita',`n ${pqN(c13.n)} e ${pqN(c14.n)}${pqPoucas(Math.max(c13.n,c14.n))}`,`<div class="pq-duas"><div><h4>Como conheceu a CAMP</h4>${pqBarras(c13.itens)}</div><div><h4>Como soube da visita</h4>${pqBarras(c14.itens)}</div></div>`,
     pqTabela(['Canal','Conheceu a CAMP (%)','Soube da visita (%)'],[...new Set([...c13.itens,...c14.itens].map(i=>i.rotulo))].map(r=>[r,pqP((c13.itens.find(i=>i.rotulo===r)||{}).pct??null),pqP((c14.itens.find(i=>i.rotulo===r)||{}).pct??null)])),'larga');
-  const g=a.geografia;const geo=pqFig('geo','De onde vêm',`n ${pqN(g.n)} (quem informou o lugar)`,`<div class="pq-duas"><div><h4>Municípios</h4>${pqBarras(g.municipios)}</div><div><h4>Estados</h4>${pqBarras(g.ufs)}<h4>Países</h4>${pqBarras(g.paises)}</div></div>`,
+  const g=a.geografia;const geo=pqFig('geo','De onde vêm',`n ${pqN(g.n)} (quem informou o lugar)${pqPoucas(g.n)}`,`<div class="pq-duas"><div><h4>Municípios</h4>${pqBarras(g.municipios)}</div><div><h4>Estados</h4>${pqBarras(g.ufs)}<h4>Países</h4>${pqBarras(g.paises)}</div></div>`,
     pqTabela(['Lugar','%','Respostas'],[...g.municipios.map(i=>['Município: '+i.rotulo,pqP(i.pct),i.n]),...g.ufs.map(i=>['Estado: '+i.rotulo,pqP(i.pct),i.n]),...g.paises.map(i=>['País: '+i.rotulo,pqP(i.pct),i.n])]),'larga');
-  const dif=pqFig('dif','Dificuldades por tipo',`% sobre quem respondeu (n ${pqN(a.dificuldade.n)}); uma pessoa pode marcar mais de uma`,pqBarras(a.dificuldade.tipos),pqTabela(['Tipo','%','Respostas'],a.dificuldade.tipos.map(i=>[i.rotulo,pqP(i.pct),i.n])));
+  const dif=pqFig('dif','Dificuldades por tipo',`% sobre quem respondeu (n ${pqN(a.dificuldade.n)}); uma pessoa pode marcar mais de uma${pqPoucas(a.dificuldade.n)}`,pqBarras(a.dificuldade.tipos),pqTabela(['Tipo','%','Respostas'],a.dificuldade.tipos.map(i=>[i.rotulo,pqP(i.pct),i.n])));
   const tur=pqPorVisita(d.turmas||[]);
-  el.innerHTML=pqKpis(a)+`<div class="pq-grade">${sat}${nps}${asp}${imp}${can}${tur}</div><h2 class="hoje-h">Perfil de quem respondeu</h2><div class="pq-grade tres">${dist}${dif}</div><div class="pq-grade">${geo}</div><p class="help">${escHtml(d.nota_metodo)}</p>`}
+  el.innerHTML=pqAviso(a.n,d.n_min||5)+pqKpis(a)+`<div class="pq-grade">${sat}${nps}${asp}${imp}${can}${tur}</div><h2 class="hoje-h">Perfil de quem respondeu</h2><div class="pq-grade tres">${dist}${dif}</div><div class="pq-grade">${geo}</div><p class="help">${escHtml(d.nota_metodo)}</p>`}
 async function pqResultados(){const el=document.getElementById('pq-resultados');if(!el)return;const seq=PQ.seq=(PQ.seq||0)+1;
   try{const d=await API('/api/pesquisa?'+pqQS({comparar:PQ.f.c?1:0}));if(seq!==PQ.seq)return;PQ.d=d;pqSituacao(d.situacao);
     const s=document.getElementById('pq-sessao');const v0=PQ.f.s;s.innerHTML='<option value="">Todas as sessões</option>'+d.sessoes.map(x=>`<option value="${escHtml(x)}">${escHtml(pqSessaoTxt(x))}</option>`).join('');s.value=v0;
@@ -11893,9 +11901,26 @@ async function pqAbertas(){const el=document.getElementById('pq-abertas');if(!el
     el.querySelector('#pq-ab-cnt').textContent=`${pqN(d.total)} respostas com texto`;
     el.querySelector('#pq-ab-lista').innerHTML=d.itens.length?d.itens.map(pqCard).join(''):'<p class="help">Nenhuma resposta aberta com estes filtros.</p>'}
   catch(e){if(e.status!==401&&e.status!==428)el.querySelector('#pq-ab-lista').innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
+/* CAMP-PESQUISA 30/11/2026 · "Ver quem respondeu": só admin e master, nunca aberto por padrão; cada consulta fica registrada
+   (Configuração → Acessos à identidade de quem respondeu). Nada disso vai para CSV, relatório A4, resumo ou alertas. */
+const pqPodeQuem=()=>!!EU&&['admin','master'].includes(EU.papel);
+function pqQuemBotao(id){return pqPodeQuem()?`<button type="button" class="btn sm" data-pq-quem="${+id}">Ver quem respondeu</button>`:''}
+function pqQuemTabela(cab,linhas){const quem=pqPodeQuem();
+  return `<table><thead><tr>${cab.map(c=>`<th>${escHtml(c)}</th>`).join('')}${quem?'<th>Quem respondeu</th>':''}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.c.map(c=>`<td>${escHtml(c==null?'—':String(c))}</td>`).join('')}${quem?`<td data-pq-quem-cel="${+l.id}">${pqQuemBotao(l.id)}</td>`:''}</tr>`).join('')}</tbody></table>`}
+function pqQuemTexto(r){if(!r.identificada)return `<span class="help">${escHtml(r.motivo||'Não identificada')}</span>`;
+  const p=[r.nome,r.email,r.telefone,r.ingresso?`ingresso ${r.ingresso}`:'',r.instituicao].filter(Boolean).map(escHtml).join(' · ');
+  const pes=r.pessoa?`<br><small class="help">Convite da pessoa ${+r.pessoa.n} do ingresso: ${escHtml([r.pessoa.nome,r.pessoa.email].filter(Boolean).join(' · '))}</small>`:'';
+  return `<span>${p||'—'}</span>${pes}<br><small class="help">${escHtml(r.quem||'')}. ${escHtml(r.nota||'')}</small>`}
+function pqQuemLigar(raiz){raiz.querySelectorAll('[data-pq-quem]').forEach(b=>b.onclick=async()=>{const id=+b.dataset.pqQuem;b.disabled=true;
+  try{const r=await API(`/api/pesquisa/respostas/${id}/identidade`,{method:'POST'});const cel=b.parentElement;cel.innerHTML=pqQuemTexto(r)}catch(e){b.disabled=false;toast(e.message)}})}
+async function pqAcessosQuem(el){const box=el.querySelector('#pq-quem-acessos');if(!box)return;
+  try{const d=await API('/api/pesquisa/identidade/acessos');const RES={identificada:'identificada',sem_convite:'sem convite',convite_desconhecido:'convite não encontrado',apagado:'dados apagados (LGPD)'};
+    box.innerHTML=`<p class="help">${escHtml(d.nota)} Cada vez que alguém usa "Ver quem respondeu", a consulta entra aqui.</p>`+(d.itens.length?pqTabela(['Quando','Quem consultou','Pesquisa','Resposta recebida em','Visita','Resultado'],d.itens.map(x=>[x.em,x.usuario,x.tipo==='acervo'?'Acervo online':'Visita',x.respondida_em||'—',x.visita||'—',RES[x.resultado]||x.resultado])):'<p class="help">Nenhuma consulta até agora.</p>')}
+  catch(e){if(e.status!==401&&e.status!==428)box.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 async function pqPorResposta(el,seq){const box=el.querySelector('#pq-pr-lista');
   try{const d=await API('/api/pesquisa/por-resposta?'+pqQS());if(seq!==PQ.seqAb)return;el.querySelector('#pq-pr-cnt').textContent=`${pqN(d.total)} respostas`;
-    box.innerHTML=d.itens.length?pqTabela(['Recebida em','Visita','Data da visita','Satisfação','Recomendação','Recepção','Comentários'],d.itens.map(r=>[r.quando,r.visita||'—',r.data_visita?`${r.data_visita} ${r.hora_visita}`:'—',r.satisfacao??'—',r.nps??'—',r.recepcao??'—',r.textos.length?r.textos.map(t=>`${t.campo}: ${t.texto}`).join(' · '):'—'])):'<p class="help">Nenhuma resposta no período.</p>'}
+    box.innerHTML=d.itens.length?pqQuemTabela(['Recebida em','Visita','Data da visita','Satisfação','Recomendação','Recepção','Comentários'],d.itens.map(r=>({id:r.id,c:[r.quando,r.visita||'—',r.data_visita?`${r.data_visita} ${r.hora_visita}`:'—',r.satisfacao??'—',r.nps??'—',r.recepcao??'—',r.textos.length?r.textos.map(t=>`${t.campo}: ${t.texto}`).join(' · '):'—']}))):'<p class="help">Nenhuma resposta no período.</p>';
+    pqQuemLigar(box)}
   catch(e){if(e.status!==401&&e.status!==428)box.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 function pqCard(r){const nota=r.nota?`<span class="pq-nota-${r.nota}">recomendaria ${r.nps} (${r.nota})</span>`:'';
   return `<article class="pq-card" data-pq-id="${+r.id}" data-pq-temas="${escHtml(JSON.stringify(r.temas))}"><div class="meta"><span>${escHtml(r.quando)}</span>${r.sessao?`<span>visita ${escHtml(pqVisitaTxt(r))}</span>`:''}${nota}${r.satisfacao?`<span>satisfação ${r.satisfacao} de 5</span>`:''}</div>
@@ -11948,7 +11973,9 @@ async function pqConfig(){const el=document.getElementById('pq-config');if(!el)r
     ${f('retroativo_dias','Visitas anteriores: últimos (dias)','Alcance de Enviar para visitas anteriores. Padrão 30.')}${f('tally_url','Endereço do formulário','https://tally.so/r/…; o painel acrescenta ?sessao=&convite= (nunca e-mail nem nome).','url')}${f('aviso_privacidade_url','Aviso de privacidade','Citado no formulário e no relatório.','url')}${f('retencao_meses','Guardar respostas por (meses)','Padrão 24. A limpeza simula antes.')}
     <label class="field">Segredo de assinatura do Tally<input class="btn" id="pq-c-segredo" type="password" autocomplete="new-password" placeholder="cole aqui para gravar no site"><small class="help">Vai direto ao site; o painel não guarda nem mostra. Vazio = não muda.</small></label>
     </div><div class="filterbar"><button type="button" class="btn pri" id="pq-c-salvar">Salvar</button><button type="button" class="btn" id="pq-c-limpar">Simular limpeza das respostas antigas</button><span class="help" id="pq-c-limpeza"></span></div></div>
-    ${pqAvisosHTML(c,d.avisos||{})}`;
+    ${pqAvisosHTML(c,d.avisos||{})}
+    <figure class="pq-fig larga" id="pq-quem"><header><div><h3>Acessos à identidade de quem respondeu</h3><p>Visita e acervo online. Só admin e master.</p></div></header><div id="pq-quem-acessos"><p class="help">Carregando…</p></div></figure>`;
+    pqAcessosQuem(el);
     el.querySelector('#pq-c-salvar').onclick=async()=>{const corpo={envio_ativo:el.querySelector('#pq-c-envio_ativo').checked};['atraso_min','lembrete_dias','janela_dias','duracao_min','prazo_resposta_dias','retencao_meses','retroativo_dias'].forEach(k=>corpo[k]=+el.querySelector('#pq-c-'+k).value);
       ['tally_url','aviso_privacidade_url'].forEach(k=>corpo[k]=el.querySelector('#pq-c-'+k).value.trim());Object.assign(corpo,pqAvisosCorpo(el));const sg=el.querySelector('#pq-c-segredo').value.trim();if(sg)corpo.segredo=sg;
       if(corpo.envio_ativo&&!c.envio_ativo&&!await confirmar({titulo:'Ligar o envio dos convites?',texto:'O painel vai pedir ao site um e-mail para cada pessoa com entrada confirmada na portaria, 2 horas depois da entrada. Confira antes a lista em Convites.',botao:'Ligar o envio'}))return;
@@ -11991,11 +12018,11 @@ function pqRelatorioHTML(d){const a=d.atual;const RI=['Discordo totalmente','Dis
   const bloco=(t,x)=>`<div><h3>${escHtml(t)} <span class="help">n ${pqN(x.n)}</span></h3>${pqBarras(x.itens.slice(0,6))}</div>`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Pesquisa de público · Residência João Marino · ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}</title><style>${PQ_REL_CSS}</style></head><body>
   <div class="topo"><div><div class="camp">CAMP</div><h1>Pesquisa de público e satisfação</h1><small>Visitação à Residência João Marino</small></div><div><small>Período: ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}${ses}<br>n = ${pqN(a.n)} respostas válidas · gerado em ${new Date().toLocaleDateString('pt-BR')}</small></div></div>
-  ${a.n<5?'<p><b>n insuficiente:</b> com menos de 5 respostas no período, o relatório não mostra percentuais.</p>':''}
+  ${pqAviso(a.n,d.n_min||5)}
   ${(()=>{PQ.semDelta=true;try{return pqKpis(a)}finally{PQ.semDelta=false}})()}
   <div class="secao"><h2>Satisfação geral ao longo do tempo</h2>${pqLinha(d.serie.pontos,'satisfacao',{min:1,max:5,ticks:[1,2,3,4,5],casas:2})}</div>
-  <div class="secao"><h2>Aspectos da visita (média de 1 a 5)</h2>${pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})}</div>
-  <div class="secao"><h2>Impacto da visita</h2>${a.impacto.map(x=>`<div class="pq-stk"><span>${escHtml(x.rotulo)}</span>${x.n>=5?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">n insuficiente</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')}${pqLegenda(RI)}</div>
+  <div class="secao"><h2>Aspectos da visita (média de 1 a 5)</h2>${pqBarras(a.aspectos,{campo:'media',max:5,fmt:i=>i.media==null?'—':fmtNum(i.media,2)})}</div>
+  <div class="secao"><h2>Impacto da visita</h2>${a.impacto.map(x=>`<div class="pq-stk"><span>${escHtml(x.rotulo)}</span>${x.n>=1?pqEmpilhada(x.dist_pct,RI,x.rotulo):'<span class="help">sem respostas</span>'}<span class="pq-num">${x.concorda==null?'—':fmtNum(x.concorda,1)+'%'} <small>conc.</small></span></div>`).join('')}${pqLegenda(RI)}</div>
   <div class="secao"><h2>Perfil de quem respondeu</h2><div class="duas">${bloco('Faixa etária',dd('q6'))}${bloco('Relação com a arquitetura e o patrimônio',dd('q10'))}${bloco('Como soube da visita',a.canais.q14)}${bloco('Principal motivação',dd('q15'))}</div></div>
   <div class="secao"><h2>De onde vêm</h2><div class="duas"><div><h3>Municípios</h3>${pqBarras(a.geografia.municipios.slice(0,6))}</div><div><h3>Estados</h3>${pqBarras(a.geografia.ufs.slice(0,6))}</div></div></div>
   ${d.trechos.length?`<div class="secao"><h2>O que as pessoas disseram</h2>${d.trechos.map(t=>`<blockquote><small>${escHtml(t.campo)}</small>${escHtml(t.texto)}</blockquote>`).join('')}<p class="help">Trechos sem nome, e-mail ou telefone.</p></div>`:''}
@@ -12027,38 +12054,39 @@ function pqaSit(s){const el=document.getElementById('pq-sit');if(!el||!s)return;
   if(s.ultimo_erro)p.push('Última busca com problema: '+s.ultimo_erro);
   p.push(s.envio_ativo?'Convite automático a quem baixou: ligado.':'Convite automático a quem baixou: desligado.');
   if(s.problema)p.push('Convites parados: '+(s.problema_texto||s.problema)+'.');el.textContent=p.join(' ')}
-function pqaDelta(d,k,unid){if(!d||!d.deltas||!PQ.f.c||PQ.semDelta)return '';const v=d.deltas[k];if(v==null)return `<span class="d">sem comparação (n insuficiente)</span>`;
+function pqaDelta(d,k,unid){if(!d||!d.deltas||!PQ.f.c||PQ.semDelta)return '';const v=d.deltas[k];if(v==null)return `<span class="d">sem comparação (menos de ${pqNM()} respostas)</span>`;
   const s=v>0?'▲':v<0?'▼':'=';return `<span class="d"><b>${s} ${fmtNum(Math.abs(v),k.endsWith('_media')?2:1)}${unid}</b> em relação a ${pqDt(d.anterior.de)}–${pqDt(d.anterior.ate)}</span>`}
-function pqaKpis(d){const a=d.atual,ins='<span class="ins">n insuficiente</span>';
-  const nb=a.nps.n>=5?pqEmpilhada([a.nps.pct_detratores,a.nps.pct_neutros,a.nps.pct_promotores],['Detratores (0–6)','Neutros (7–8)','Promotores (9–10)'],'NPS'):'';
+function pqaKpis(d){const a=d.atual,ins='<span class="ins">sem respostas</span>';
+  const nb=a.nps.n>=1?pqEmpilhada([a.nps.pct_detratores,a.nps.pct_neutros,a.nps.pct_promotores],['Detratores (0–6)','Neutros (7–8)','Promotores (9–10)'],'NPS'):'';
   return `<div class="pq-kpis">
   ${pqKpi('Respostas',pqN(a.n),'respostas válidas no período','sem testes nem resposta repetida do mesmo convite',pqaDelta(d,'n',''))}
   ${pqKpi('O material atendeu',a.atendeu.media==null?ins:fmtNum(a.atendeu.media,2)+'<small>de 5</small>',a.atendeu.pct45==null?'':pqP(a.atendeu.pct45)+' deram 4 ou 5','n '+pqN(a.atendeu.n),pqaDelta(d,'atendeu_media',''))}
   ${pqKpi('Facilidade de encontrar',a.facilidade.media==null?ins:fmtNum(a.facilidade.media,2)+'<small>de 5</small>',a.facilidade.pct45==null?'':pqP(a.facilidade.pct45)+' deram 4 ou 5','n '+pqN(a.facilidade.n),pqaDelta(d,'facilidade_media',''))}
   ${pqKpi('Usabilidade (UMUX-Lite)',a.umux.valor==null?ins:fmtNum(a.umux.valor,1)+'<small>de 100</small>','perguntas 13 e 14','n '+pqN(a.umux.n),pqaDelta(d,'umux',' pontos'))}
-  ${pqKpi('NPS do acervo',a.nps.valor==null?ins:fmtNum(a.nps.valor,0),nb+(a.nps.n>=5?`<span>${pqP(a.nps.pct_promotores)} promotores · ${pqP(a.nps.pct_neutros)} neutros · ${pqP(a.nps.pct_detratores)} detratores</span>`:''),'n '+pqN(a.nps.n),pqaDelta(d,'nps',' pontos'))}
-  ${pqKpi('Taxa de resposta',a.taxa_resposta&&a.taxa_resposta.pct!=null?pqP(a.taxa_resposta.pct):ins,a.taxa_resposta?`${pqN(a.taxa_resposta.respondidos)} de ${pqN(a.taxa_resposta.convites)} convites`:'','convites enviados no período',pqaDelta(d,'taxa_resposta',' p.p.'))}
+  ${pqKpi('NPS do acervo',a.nps.valor==null?ins:fmtNum(a.nps.valor,0),nb+(a.nps.n>=1?`<span>${pqP(a.nps.pct_promotores)} promotores · ${pqP(a.nps.pct_neutros)} neutros · ${pqP(a.nps.pct_detratores)} detratores</span>`:''),'n '+pqN(a.nps.n),pqaDelta(d,'nps',' pontos'))}
+  ${pqKpi('Taxa de resposta',a.taxa_resposta&&a.taxa_resposta.pct!=null?pqP(a.taxa_resposta.pct):'<span class="ins">sem convites no período</span>',a.taxa_resposta?`${pqN(a.taxa_resposta.respondidos)} de ${pqN(a.taxa_resposta.convites)} convites`:'','convites enviados no período',pqaDelta(d,'taxa_resposta',' p.p.'))}
   </div>`}
-function pqaMatriz(id,titulo,sub,itens,naRot){return pqFig(id,titulo,sub,pqBarras(itens,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})+`<p class="help">${escHtml(naRot)}: ${itens.map(x=>`${escHtml(x.rotulo)} ${x.na}`).join(' · ')}</p>`,
-  pqTabela(['Aspecto','Média','% 4 e 5','Avaliaram',naRot],itens.map(x=>[x.texto,x.media==null?'n insuficiente':fmtNum(x.media,2),pqP(x.pct45),x.n,x.na])),'larga')}
+function pqaMatriz(id,titulo,sub,itens,naRot){return pqFig(id,titulo,sub+pqPoucas(Math.max(0,...itens.map(x=>x.n))),pqBarras(itens,{campo:'media',max:5,fmt:i=>i.media==null?'—':fmtNum(i.media,2)})+`<p class="help">${escHtml(naRot)}: ${itens.map(x=>`${escHtml(x.rotulo)} ${x.na}`).join(' · ')}</p>`,
+  pqTabela(['Aspecto','Média','% 4 e 5','Avaliaram',naRot],itens.map(x=>[x.texto,x.media==null?'—':fmtNum(x.media,2),pqP(x.pct45),x.n,x.na])),'larga')}
 async function pqaResultados(){const el=document.getElementById('pq-ac-corpo');const seq=PQ.seqA=(PQ.seqA||0)+1;
   try{const d=await API('/api/pesquisa/acervo?'+pqaQS({comparar:PQ.f.c?1:0}));if(seq!==PQ.seqA)return;PQ.dA=d;pqaSit(d.situacao);
     document.getElementById('pq-per').textContent=`${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)} · ${pqN(d.atual.n)} respostas`;
     if(!d.total_guardadas){el.innerHTML=`<div class="pq-vazio"><h2>Ainda não há respostas da pesquisa do acervo</h2><ol><li>Quem baixa material do acervo pelo site recebe o convite por e-mail algumas horas depois (Sender, modelo ${escHtml(d.situacao.template)}). ${d.situacao.envio_ativo?'O envio está ligado.':'O envio está desligado (Configuração).'}</li><li>Para quem já baixou antes, use Convites → Enviar para todos que já baixaram.</li><li>A pessoa responde no Tally; o site recebe a resposta e o painel busca junto com a pesquisa da visita.</li></ol></div>`;return}
     const a=d.atual,dd=k=>a.distribuicoes.find(x=>x.chave===k);
-    const fig=(x,cls='')=>pqFig('a-'+x.chave,x.titulo,`${x.multipla?'Várias respostas por pessoa; % sobre quem respondeu':'% sobre quem respondeu'} · n ${pqN(x.n)}`,pqBarras(x.itens),pqTabela(['Resposta','%','Respostas'],x.itens.map(i=>[i.rotulo,pqP(i.pct),i.n])),cls);
-    const umx=pqFig('a-umux','Usabilidade (UMUX-Lite) e NPS ao longo do tempo',`Por ${d.serie.escala==='mes'?'mês':'semana'}; pontos com menos de 5 respostas ficam de fora`,`<div class="pq-duas"><div><h4>UMUX-Lite (0 a 100)</h4>${pqLinha(d.serie.pontos,'umux',{min:0,max:100,ticks:[0,25,50,75,100],casas:1})}</div><div><h4>NPS (−100 a 100)</h4>${pqLinha(d.serie.pontos,'nps',{min:-100,max:100,ticks:[-100,-50,0,50,100],casas:0})}</div></div>`,
-      pqTabela(['Período','Respostas','UMUX-Lite','NPS','Atendeu (média)'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.umux==null?'n insuficiente':fmtNum(p.umux,1),p.nps==null?'n insuficiente':fmtNum(p.nps,0),p.atendeu==null?'n insuficiente':fmtNum(p.atendeu,2)])),'larga');
+    const fig=(x,cls='')=>pqFig('a-'+x.chave,x.titulo,`${x.multipla?'Várias respostas por pessoa; % sobre quem respondeu':'% sobre quem respondeu'} · n ${pqN(x.n)}${pqPoucas(x.n)}`,pqBarras(x.itens),pqTabela(['Resposta','%','Respostas'],x.itens.map(i=>[i.rotulo,pqP(i.pct),i.n])),cls);
+    const umx=pqFig('a-umux','Usabilidade (UMUX-Lite) e NPS ao longo do tempo',`Por ${d.serie.escala==='mes'?'mês':'semana'}; pontos com menos de ${d.n_min||5} respostas ficam de fora`,`<div class="pq-duas"><div><h4>UMUX-Lite (0 a 100)</h4>${pqLinha(d.serie.pontos,'umux',{min:0,max:100,ticks:[0,25,50,75,100],casas:1})}</div><div><h4>NPS (−100 a 100)</h4>${pqLinha(d.serie.pontos,'nps',{min:-100,max:100,ticks:[-100,-50,0,50,100],casas:0})}</div></div>`,
+      pqTabela(['Período','Respostas','UMUX-Lite','NPS','Atendeu (média)'],d.serie.pontos.map(p=>[p.rotulo,p.n,p.umux==null?'—':fmtNum(p.umux,1),p.nps==null?'—':fmtNum(p.nps,0),p.atendeu==null?'—':fmtNum(p.atendeu,2)])),'larga');
     const ct=a.contato;
-    el.innerHTML=pqaKpis(d)+`<div class="pq-grade">${umx}${pqaMatriz('a-site','Aspectos do site','Média de 1 a 5; entre parênteses, quantos avaliaram. "Não usei" fica fora da média',a.aspectos_site,'Não usei')}${pqaMatriz('a-qual','Qualidade do material','Média de 1 a 5. "Não sei avaliar" fica fora da média',a.qualidade,'Não sei avaliar')}</div>
+    el.innerHTML=pqAviso(a.n,d.n_min||5)+pqaKpis(d)+`<div class="pq-grade">${umx}${pqaMatriz('a-site','Aspectos do site','Média de 1 a 5; entre parênteses, quantos avaliaram. "Não usei" fica fora da média',a.aspectos_site,'Não usei')}${pqaMatriz('a-qual','Qualidade do material','Média de 1 a 5. "Não sei avaliar" fica fora da média',a.qualidade,'Não sei avaliar')}</div>
       <h2 class="hoje-h">Uso do material</h2><div class="pq-grade tres">${fig(dd('a1'))}${fig(dd('a2'))}${fig(dd('a4'))}</div>
-      <p class="help">Aceitam contato quando o trabalho estiver pronto: ${ct.pct==null?'n insuficiente':pqP(ct.pct)} (${pqN(ct.sim)} de ${pqN(ct.n)}). A lista está em Pode contatar.</p>
+      <p class="help">Aceitam contato quando o trabalho estiver pronto: ${pqP(ct.pct)} (${pqN(ct.sim)} de ${pqN(ct.n)}). A lista está em Pode contatar.</p>
       <h2 class="hoje-h">Como chegam e o que procuram</h2><div class="pq-grade tres">${fig(dd('a7'))}${fig(dd('a8'))}${fig(dd('a9'))}${fig(dd('a11'))}${fig(dd('a19'))}</div><p class="help">${escHtml(d.nota_metodo)}</p>`}
   catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar a pesquisa do acervo: ${escHtml(e.message)}</p>`}}
 async function pqaAbertas(){const el=document.getElementById('pq-ac-corpo');
   try{const d=await API('/api/pesquisa/acervo/abertas?'+pqaQS({q:PQ.acQ||''}));
     el.innerHTML=`<div class="filterbar"><input type="search" class="btn" id="pqa-q" placeholder="Buscar nas respostas" value="${escHtml(PQ.acQ||'')}" aria-label="Buscar nas respostas"><span class="help">${pqN(d.total)} respostas com texto</span></div>
-    ${d.itens.length?d.itens.map(r=>`<article class="pq-ab"><header><small>${escHtml(r.quando)}${r.nps!=null?` · recomendaria ${r.nps}`:''}${r.atendeu!=null?` · atendeu ${r.atendeu} de 5`:''}</small></header>${r.textos.map(t=>`<p><b>${escHtml(t.campo)}:</b> ${escHtml(t.texto)}</p>`).join('')}</article>`).join(''):'<p class="help">Nenhuma resposta com texto no período.</p>'}`;
+    ${d.itens.length?d.itens.map(r=>`<article class="pq-ab"><header><small>${escHtml(r.quando)}${r.nps!=null?` · recomendaria ${r.nps}`:''}${r.atendeu!=null?` · atendeu ${r.atendeu} de 5`:''}</small> <span>${pqQuemBotao(r.id)}</span></header>${r.textos.map(t=>`<p><b>${escHtml(t.campo)}:</b> ${escHtml(t.texto)}</p>`).join('')}</article>`).join(''):'<p class="help">Nenhuma resposta com texto no período.</p>'}`;
+    pqQuemLigar(el);
     const q=el.querySelector('#pqa-q');q.onchange=()=>{PQ.acQ=q.value.trim();pqaAbertas()}}
   catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 async function pqaContatos(){const el=document.getElementById('pq-ac-corpo');
@@ -12102,10 +12130,10 @@ async function pqaConfig(){const el=document.getElementById('pq-ac-corpo');
   catch(e){if(e.status!==401&&e.status!==428)el.innerHTML=`<p class="help">Não consegui carregar: ${escHtml(e.message)}</p>`}}
 function pqaRelatorioHTML(d){const a=d.atual,dd=k=>a.distribuicoes.find(x=>x.chave===k)||{itens:[],n:0,titulo:''};
   const bloco=x=>`<div><h3>${escHtml(x.titulo)} <span class="help">n ${pqN(x.n)}</span></h3>${pqBarras(x.itens.slice(0,7))}</div>`;
-  const mat=(t,x)=>`<div class="secao"><h2>${t}</h2>${pqBarras(x,{campo:'media',max:5,fmt:i=>i.media==null?'n insuf.':fmtNum(i.media,2)})}</div>`;
+  const mat=(t,x)=>`<div class="secao"><h2>${t}</h2>${pqBarras(x,{campo:'media',max:5,fmt:i=>i.media==null?'—':fmtNum(i.media,2)})}</div>`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Pesquisa sobre o acervo online · ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}</title><style>${PQ_REL_CSS}</style></head><body>
   <div class="topo"><div><div class="camp">CAMP</div><h1>Pesquisa sobre o acervo online</h1><small>Quem baixou material do acervo pelo site</small></div><div><small>Período: ${pqDt(d.periodo.de)} a ${pqDt(d.periodo.ate)}<br>n = ${pqN(a.n)} respostas válidas · gerado em ${new Date().toLocaleDateString('pt-BR')}</small></div></div>
-  ${a.n<5?'<p><b>n insuficiente:</b> com menos de 5 respostas no período, o relatório não mostra percentuais.</p>':''}
+  ${pqAviso(a.n,d.n_min||5)}
   ${(()=>{PQ.semDelta=true;try{return pqaKpis(d)}finally{PQ.semDelta=false}})()}
   <div class="secao"><h2>Uso do material</h2><div class="duas">${bloco(dd('a1'))}${bloco(dd('a4'))}</div></div>
   <div class="secao"><h2>Como chegam ao acervo</h2><div class="duas">${bloco(dd('a7'))}${bloco(dd('a8'))}</div></div>

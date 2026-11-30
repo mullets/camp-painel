@@ -16,7 +16,7 @@ depois, e hoje vamos disparar para todos." Formulário no Tally o9GYK1 (campos e
   cada escrita no site passa pelo portão (uma por vez, com pausa; disjuntor). Marcados retroativo=1.
 - Indicadores: usos, atendeu, o que faltou, como chegou, facilidade, caminhos, aspectos do site, UMUX-Lite (a13/a14), qualidade do
   material, NPS (a16), interesses; abertas (a5, a17, a18); "pode contatar" (a6 = Sim) com a pessoa do download (só admin e master,
-  como a tela toda). n < 5: "n insuficiente". Nada de dado pessoal no log.
+  como a tela toda). n < 5: números com o aviso "poucas respostas". Nada de dado pessoal no log.
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ ABERTAS = {"a5": "O que vai produzir", "a17": "O que gostaria de encontrar no ac
 NOTA_METODO = ("Pesquisa autorrespondida, enviada por e-mail a quem baixou material do acervo pelo site. Os resultados descrevem quem "
                "respondeu, não todos que baixaram. Percentuais sobre quem respondeu a cada pergunta (\"Não usei\" e \"Não sei avaliar\" ficam "
                "fora da base). UMUX-Lite: índice curto de usabilidade de 0 a 100, das perguntas 13 e 14 ((p13 − 1 + p14 − 1) / 8 × 100). "
-               "Com menos de 5 respostas, não mostramos percentual (n insuficiente).")
+               "Com menos de 5 respostas, os números aparecem, mas são só um indício: não comparamos com o período anterior nem traçamos a série.")
 
 
 # ---------------------------------------------------------------- perguntas e correspondência (mesma máquina da visita)
@@ -439,13 +439,13 @@ def _matriz(rs: list, prefixo: str) -> list:
 def umux(rs: list) -> dict:
     """UMUX-Lite (escala de 5 pontos): por pessoa ((a13 − 1) + (a14 − 1)) / 8 × 100; média de quem respondeu as duas."""
     vs = [((r["v"]["a13"] - 1) + (r["v"]["a14"] - 1)) / 8 * 100 for r in rs if isinstance(r["v"].get("a13"), int) and isinstance(r["v"].get("a14"), int)]
-    return {"n": len(vs), "valor": round(sum(vs) / len(vs), 1) if len(vs) >= pq.N_MIN else None}
+    return {"n": len(vs), "valor": round(sum(vs) / len(vs), 1) if vs else None}
 
 
 def _nps(rs: list) -> dict:
     vs = [r["v"]["a16"] for r in rs if isinstance(r["v"].get("a16"), int)]
     pr, ne, de = sum(1 for x in vs if x >= 9), sum(1 for x in vs if 7 <= x <= 8), sum(1 for x in vs if x <= 6)
-    return {"n": len(vs), "valor": None if len(vs) < pq.N_MIN else round(100.0 * (pr - de) / len(vs), 1), "promotores": pr, "neutros": ne, "detratores": de,
+    return {"n": len(vs), "valor": pq._nps_valor(vs), "promotores": pr, "neutros": ne, "detratores": de,
             "pct_promotores": pq._pct(pr, len(vs)), "pct_neutros": pq._pct(ne, len(vs)), "pct_detratores": pq._pct(de, len(vs))}
 
 
@@ -453,7 +453,7 @@ def calcular(rs: list, convites: int | None = None, respondidos: int | None = No
     n = len(rs)
     contato = _contagem(rs, "a6")
     sim = next((i for i in contato["itens"] if pq._norm(i["rotulo"]) == "sim"), {"n": 0, "pct": None})
-    out = {"n": n, "insuficiente": n < pq.N_MIN, "atendeu": _escala(rs, "a3"), "facilidade": _escala(rs, "a10"), "umux": umux(rs), "nps": _nps(rs),
+    out = {"n": n, "insuficiente": n < pq.N_MIN, "poucas": 0 < n < pq.N_MIN, "atendeu": _escala(rs, "a3"), "facilidade": _escala(rs, "a10"), "umux": umux(rs), "nps": _nps(rs),
            "aspectos_site": _matriz(rs, "a12_"), "qualidade": _matriz(rs, "a15_"), "distribuicoes": [_contagem(rs, ch) for ch in DISTRIBUICOES],
            "contato": {"n": contato["n"], "sim": sim["n"], "pct": sim["pct"]}}
     if convites is not None:
@@ -474,7 +474,7 @@ def _taxa(con, de: str, ate: str) -> tuple[int, int]:
     return int(r[0] or 0), int(r[1] or 0)
 
 
-def _serie(rs: list, de: date, ate: date) -> dict:
+def _serie(rs: list, de: date, ate: date, n_min: int = pq.N_MIN) -> dict:
     mensal = (ate - de).days > 120
     grupos: dict = {}
     for r in rs:
@@ -485,8 +485,10 @@ def _serie(rs: list, de: date, ate: date) -> dict:
     while cur <= ate:
         k = cur.strftime("%Y-%m") if mensal else cur.isoformat()
         g = grupos.get(k, [])
+        ok = len(g) >= n_min                         # ponto da série só com respostas suficientes
         pontos.append({"chave": k, "rotulo": cur.strftime("%m/%Y") if mensal else cur.strftime("%d/%m"), "n": len(g),
-                       "nps": _nps(g)["valor"], "umux": umux(g)["valor"], "atendeu": _escala(g, "a3")["media"]})
+                       "nps": _nps(g)["valor"] if ok else None, "umux": umux(g)["valor"] if ok else None,
+                       "atendeu": _escala(g, "a3")["media"] if ok else None})
         cur = (cur.replace(day=28) + timedelta(days=4)).replace(day=1) if mensal else cur + timedelta(days=7)
     return {"escala": "mes" if mensal else "semana", "pontos": pontos}
 
@@ -511,11 +513,13 @@ def trechos(rs: list, n: int = 6) -> list:
 
 def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", comparar: bool = True) -> dict:
     d1, d2 = pq.periodo(preset, de, ate)
+    nm = pq.n_minimo(con)
     rs = _respostas(con, d1.isoformat(), d2.isoformat())
     cv, rp = _taxa(con, d1.isoformat(), d2.isoformat())
     atual = calcular(rs, cv, rp)
+    atual["poucas"] = 0 < atual["n"] < nm
     out = {"tipo": "acervo", "periodo": {"de": d1.isoformat(), "ate": d2.isoformat(), "preset": preset or "personalizado"}, "atual": atual,
-           "serie": _serie(rs, d1, d2), "n_min": pq.N_MIN, "nota_metodo": NOTA_METODO, "trechos": trechos(rs), "kpis": _kpis(atual),
+           "serie": _serie(rs, d1, d2, nm), "n_min": nm, "nota_metodo": NOTA_METODO, "trechos": trechos(rs), "kpis": _kpis(atual),
            "total_guardadas": con.execute("SELECT COUNT(*) FROM pesquisa_resposta WHERE tipo='acervo'").fetchone()[0]}
     if comparar:
         dias = (d2 - d1).days + 1
@@ -523,7 +527,7 @@ def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", comparar
         ra = _respostas(con, p1.isoformat(), p2.isoformat())
         ant = calcular(ra, *_taxa(con, p1.isoformat(), p2.isoformat()))
         out["anterior"] = {"de": p1.isoformat(), "ate": p2.isoformat(), "n": ant["n"], "kpis": _kpis(ant)}
-        out["deltas"] = {k: pq._delta(out["kpis"][k], out["anterior"]["kpis"][k]) for k in out["kpis"]}
+        out["deltas"] = pq.deltas(out["kpis"], out["anterior"]["kpis"], atual["n"], ant["n"], nm)
     return out
 
 
@@ -753,6 +757,8 @@ def _linhas(p: dict) -> list:
          ("UMUX-Lite (0–100)", c(a["umux"]["valor"]), a["umux"]["n"], "perguntas 13 e 14"),
          ("NPS do acervo", c(a["nps"]["valor"]), a["nps"]["n"], f"promotores {a['nps']['promotores']} · neutros {a['nps']['neutros']} · detratores {a['nps']['detratores']}"),
          ("Aceitam contato sobre o trabalho (%)", c(a["contato"]["pct"]), a["contato"]["n"], f"{a['contato']['sim']} responderam sim")]
+    if a.get("poucas"):
+        L.insert(2, ("Aviso", f"poucas respostas (n={a['n']}): ainda é só um indício", "", ""))
     if a.get("taxa_resposta"):
         L.append(("Taxa de resposta (%)", c(a["taxa_resposta"]["pct"]), a["taxa_resposta"]["convites"], f"{a['taxa_resposta']['respondidos']} responderam"))
     for x in a["aspectos_site"]:

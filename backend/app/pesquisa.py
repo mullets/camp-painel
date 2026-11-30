@@ -19,7 +19,7 @@ Formulário no Tally (rascunho jePYea; ver docs/pesquisa-visita-tally.md). Como 
   nada sai e a tela diz.
   DESLIGADO por padrão (`pesquisa.envio_ativo` = 0); "Ver quem receberia" mostra a lista sem mandar.
 - Indicadores (só respostas válidas: sem as de teste e sem a segunda resposta do mesmo convite), comparação com o período anterior e
-  guarda de n pequeno (n < 5: "n insuficiente", nenhum percentual). Relatório para patrocinador: o mesmo painel em página A4.
+  n pequeno (n < 5): os números aparecem com o aviso "poucas respostas"; sem comparação nem ponto de série. Relatório para patrocinador: o mesmo painel em página A4.
 - LGPD: só admin e master. Respostas guardadas `pesquisa.retencao_meses` (24); a limpeza simula antes. Nada de dado pessoal no log.
 - Recompensa (vouchers, outro ramo): resposta NOVA e válida com convite ligado a um ingresso chama
   `vouchers.recompensar_resposta(con, convite, ingresso_id)` SE o módulo existir (nunca levanta; uma por convite).
@@ -60,16 +60,17 @@ VERSAO_SITE = "1.55.0"
 TEMPLATE = "TR35"                      # pesquisa_convite "Pesquisa de visita — convite"
 TEMPLATE_LEMBRETE = "TR36"             # pesquisa_lembrete "Pesquisa de visita — lembrete" (o TR34 já é do incentivo fiscal)
 CASA = "JM"
-N_MIN = 5                              # abaixo disto: "n insuficiente" (nenhum percentual)
+N_MIN = 5                              # abaixo disto: aviso "poucas respostas" e nada de comparação/ponto de série (números aparecem sempre)
 POR_RODADA = 20                        # convites por volta do coletor (cada escrita no site espera a pausa do portão)
 MAPA_PADRAO = json.loads((Path(__file__).with_name("pesquisa_mapa_padrao.json")).read_text(encoding="utf-8"))
 
 # nomes curtos para gráficos e relatório (o texto inteiro da pergunta fica no título)
 CURTOS = {
-    "q2_recepcao": "Recepção e atendimento", "q2_informacoes": "Clareza das informações", "q2_mediacao": "Mediação",
+    "q2_recepcao": "Acolhimento e recepção", "q2_informacoes": "Conteúdo e informações", "q2_mediacao": "Mediação e condução",
+    "q2_conservacao": "Conservação e apresentação da casa",
     "q2_organizacao": "Organização e duração", "q2_agendamento": "Agendamento e compra", "q2_acesso": "Conforto e acesso",
     "q2_valor": "Valor do ingresso", "q18_conhecimento": "Ampliou o conhecimento sobre a arquitetura moderna paulista",
-    "q18_preservacao": "Compreensão da importância da preservação", "q18_interesse": "Interesse em conhecer outras obras",
+    "q18_preservacao": "Passei a valorizar mais a preservação", "q18_interesse": "Interesse em conhecer outras obras",
     "q18_instituicoes": "Papel das instituições culturais na memória",
 }
 TITULOS = {"q6": "Faixa etária", "q8": "Escolaridade", "q10": "Relação com a arquitetura e o patrimônio", "q11": "Frequência de visitas culturais",
@@ -84,7 +85,7 @@ NOTA_METODO = ("Pesquisa autorrespondida, enviada por e-mail a quem teve a entra
                "respondeu e não toda a população de visitantes (quem responde tende a ser quem teve experiência mais marcante). As "
                "percepções são autorrelatadas e não permitem afirmar causa e efeito. Percentuais calculados sobre quem respondeu a cada "
                "pergunta (\"Não se aplica\", \"Não sei avaliar\" e \"Prefiro não responder\" ficam fora da base). Com menos de 5 respostas, "
-               "não mostramos percentual (n insuficiente).")
+               "os números aparecem, mas são só um indício: não comparamos com o período anterior nem traçamos a série.")
 
 
 # ---------------------------------------------------------------- utilidades
@@ -186,18 +187,31 @@ PERGUNTAS_VISITA = PERGUNTAS
 
 
 def _indices_padrao() -> tuple[dict, dict]:
+    """Textos → chave. Aspectos e impacto (q2_*, q18_*) eram linhas de matriz e no formulário publicado viraram escalas
+    separadas: o texto entra nos dois índices (linha da matriz antiga e pergunta solta nova). 'aliases' = textos antigos."""
     rot, lin = {}, {}
     for k, v in MAPA_PADRAO.get("campos", {}).items():
+        textos = [v.get("label")] + list(v.get("aliases") or [])
         if v.get("tipo") == "MATRIX_ROW":
-            lin[_norm(v.get("label"))] = k
+            for t in textos:
+                lin[_norm(t)] = k
+                rot.setdefault(_norm(t), k)
             rot.setdefault(_norm(v.get("pergunta")), "__matriz__")
         elif v.get("tipo") != "HIDDEN_FIELD":
-            rot[_norm(v.get("label"))] = k
+            for t in textos:
+                rot.setdefault(_norm(t), k)
     return rot, lin
+
+
+def _chaves_webhook() -> dict:
+    """'question_<id>' (chave que o webhook do Tally manda) → chave estável, do formulário publicado."""
+    return {v["webhook_key"]: k for k, v in MAPA_PADRAO.get("campos", {}).items() if v.get("webhook_key")}
 
 
 ROT_PADRAO, LIN_PADRAO = _indices_padrao()
 ROT_VISITA, LIN_VISITA = ROT_PADRAO, LIN_PADRAO
+KEY_VISITA = _chaves_webhook()
+LEGADO = {k for k, v in MAPA_PADRAO.get("campos", {}).items() if v.get("legado")}   # fora do formulário publicado
 
 
 def _mapa_editado(con) -> dict:
@@ -234,7 +248,7 @@ def normalizar(campos: list, mapa: dict | None = None, aprender: list | None = N
     """Campos do site → ({chave: valor}, [campos sem correspondência]). Matriz: {chave_linha: 1..5 | "na"}.
     `aprender` recebe (origem, chave) das chaves do Tally casadas pelo texto (para gravar depois).
     `base` = (PERGUNTAS, ROT_PADRAO, LIN_PADRAO, KEY_PADRAO) de outra pesquisa (a do acervo); sem ela, a da visita."""
-    PERGUNTAS, ROT_PADRAO, LIN_PADRAO, KEY_PADRAO = base or (PERGUNTAS_VISITA, ROT_VISITA, LIN_VISITA, {})
+    PERGUNTAS, ROT_PADRAO, LIN_PADRAO, KEY_PADRAO = base or (PERGUNTAS_VISITA, ROT_VISITA, LIN_VISITA, KEY_VISITA)
     mapa = mapa or {}
     out: dict = {}
     sobra: list = []
@@ -747,11 +761,18 @@ def rodada(force: bool = False) -> dict:
 
 # ---------------------------------------------------------------- indicadores
 def _pct(a: int, b: int) -> float | None:
-    return round(100.0 * a / b, 1) if b >= N_MIN else None
+    """Percentual sobre a base; None só sem base (0). Com poucas respostas o número aparece, com o aviso na tela."""
+    return round(100.0 * a / b, 1) if b > 0 else None
 
 
 def _media(vs: list) -> float | None:
-    return round(sum(vs) / len(vs), 2) if len(vs) >= N_MIN else None
+    return round(sum(vs) / len(vs), 2) if vs else None
+
+
+def _nps_valor(q3: list, minimo: int = 1) -> float | None:
+    if len(q3) < max(1, minimo):
+        return None
+    return round(100.0 * (sum(1 for x in q3 if x >= 9) - sum(1 for x in q3 if x <= 6)) / len(q3), 1)
 
 
 SO_VISITA = "COALESCE(tipo,'visita')='visita'"
@@ -826,13 +847,14 @@ def _top(cont: dict, n: int, base: int) -> list:
 
 
 def calcular(rs: list, convites: int | None = None, respondidos: int | None = None) -> dict:
-    """Todos os indicadores de um conjunto de respostas. Percentuais: None quando a base < 5 (n insuficiente)."""
+    """Todos os indicadores de um conjunto de respostas. Os números saem sempre que há base (n ≥ 1); 'poucas' marca n < 5
+    para a tela avisar que é só um indício. Perguntas que saíram do formulário (legado) só entram se tiverem resposta."""
     n = len(rs)
     q1 = [r["v"]["q1"] for r in rs if isinstance(r["v"].get("q1"), int)]
     q3 = [r["v"]["q3"] for r in rs if isinstance(r["v"].get("q3"), int)]
     q19 = [r["v"]["q19"] for r in rs if isinstance(r["v"].get("q19"), int)]
     prom, neut, det = sum(1 for x in q3 if x >= 9), sum(1 for x in q3 if 7 <= x <= 8), sum(1 for x in q3 if x <= 6)
-    nps = None if len(q3) < N_MIN else round(100.0 * prom / len(q3) - 100.0 * det / len(q3), 1)
+    nps = _nps_valor(q3)
     # dificuldade: base = quem respondeu q5 sem ser só "Prefiro não responder"; alguma = qualquer opção diferente de "Não"
     base_d = alguma = 0
     for r in rs:
@@ -852,11 +874,15 @@ def calcular(rs: list, convites: int | None = None, respondidos: int | None = No
     aspectos = []
     for ch in [k for k in PERGUNTAS if k.startswith("q2_")]:
         vs = [r["v"][ch] for r in rs if isinstance(r["v"].get(ch), int)]
+        if ch in LEGADO and not vs and not any(r["v"].get(ch) == "na" for r in rs):
+            continue
         aspectos.append({"chave": ch, "rotulo": PERGUNTAS[ch]["curto"], "texto": PERGUNTAS[ch]["rotulo"], "n": len(vs), "media": _media(vs),
                          "pct45": _pct(sum(1 for x in vs if x >= 4), len(vs)), "na": sum(1 for r in rs if r["v"].get(ch) == "na")})
     impacto = []
     for ch in [k for k in PERGUNTAS if k.startswith("q18_")]:
         vs = [r["v"][ch] for r in rs if isinstance(r["v"].get(ch), int)]
+        if ch in LEGADO and not vs and not any(r["v"].get(ch) == "na" for r in rs):
+            continue
         dist = [sum(1 for x in vs if x == k) for k in range(1, 6)]
         impacto.append({"chave": ch, "rotulo": PERGUNTAS[ch]["curto"], "texto": PERGUNTAS[ch]["rotulo"], "n": len(vs), "dist": dist,
                         "dist_pct": [_pct(c, len(vs)) for c in dist], "concorda": _pct(dist[3] + dist[4], len(vs)),
@@ -875,12 +901,15 @@ def calcular(rs: list, convites: int | None = None, respondidos: int | None = No
             ufs[u] = ufs.get(u, 0) + 1
         pais[p or "Brasil"] = pais.get(p or "Brasil", 0) + 1
     canais = {"q13": _contagem(rs, "q13"), "q14": _contagem(rs, "q14")}
+    for ch, c in canais.items():
+        c["perguntado"] = ch not in LEGADO or c["n"] > 0
     out = {
-        "n": n, "insuficiente": n < N_MIN,
+        "n": n, "insuficiente": n < N_MIN, "poucas": 0 < n < N_MIN,
         "satisfacao": {"n": len(q1), "media": _media(q1), "pct45": _pct(sum(1 for x in q1 if x >= 4), len(q1)), "dist": [sum(1 for x in q1 if x == k) for k in range(1, 6)]},
         "nps": {"n": len(q3), "valor": nps, "promotores": prom, "neutros": neut, "detratores": det,
                 "pct_promotores": _pct(prom, len(q3)), "pct_neutros": _pct(neut, len(q3)), "pct_detratores": _pct(det, len(q3))},
-        "voltaria": {"n": len(q19), "pct45": _pct(sum(1 for x in q19 if x >= 4), len(q19)), "media": _media(q19)},
+        "voltaria": {"n": len(q19), "pct45": _pct(sum(1 for x in q19 if x >= 4), len(q19)), "media": _media(q19),
+                     "perguntado": "q19" not in LEGADO or bool(q19)},
         "dificuldade": {"n": base_d, "alguma": alguma, "pct": _pct(alguma, base_d), "tipos": dif["itens"], "prefiro_nao": dif["prefiro_nao"]},
         "aspectos": aspectos, "impacto": impacto,
         "distribuicoes": [_contagem(rs, ch) for ch in DISTRIBUICOES],
@@ -892,7 +921,8 @@ def calcular(rs: list, convites: int | None = None, respondidos: int | None = No
     return out
 
 
-def _serie(rs: list, de: date, ate: date) -> dict:
+def _serie(rs: list, de: date, ate: date, n_min: int = N_MIN) -> dict:
+    """Pontos com menos de n_min respostas ficam sem valor (linha não liga ponto com 1 resposta)."""
     mensal = (ate - de).days > 120
     grupos: dict = {}
     for r in rs:
@@ -907,7 +937,7 @@ def _serie(rs: list, de: date, ate: date) -> dict:
         q1 = [r["v"]["q1"] for r in g if isinstance(r["v"].get("q1"), int)]
         q3 = [r["v"]["q3"] for r in g if isinstance(r["v"].get("q3"), int)]
         pontos.append({"chave": k, "rotulo": (cur.strftime("%m/%Y") if mensal else cur.strftime("%d/%m")), "n": len(g),
-                       "satisfacao": _media(q1), "nps": None if len(q3) < N_MIN else round(100.0 * (sum(1 for x in q3 if x >= 9) - sum(1 for x in q3 if x <= 6)) / len(q3), 1)})
+                       "satisfacao": _media(q1) if len(q1) >= n_min else None, "nps": _nps_valor(q3, n_min)})
         cur = (cur.replace(day=28) + timedelta(days=4)).replace(day=1) if mensal else cur + timedelta(days=7)
     return {"escala": "mes" if mensal else "semana", "pontos": pontos}
 
@@ -949,13 +979,26 @@ def _delta(a, b):
     return None if a is None or b is None else round(a - b, 1)
 
 
+def n_minimo(con) -> int:
+    """Abaixo disto: aviso de poucas respostas, sem comparação e sem ponto na série (config pesquisa_n_min, padrão 5)."""
+    return max(1, _cfg_int(con, "pesquisa_n_min", N_MIN))
+
+
+def deltas(k1: dict, k0: dict, n1: int, n0: int, n_min: int) -> dict:
+    """Variação contra o período anterior só quando os dois têm pelo menos n_min respostas."""
+    ok = n1 >= n_min and n0 >= n_min
+    return {k: (_delta(k1[k], k0.get(k)) if ok else None) for k in k1}
+
+
 def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", sessao: str = "", comparar: bool = True) -> dict:
     d1, d2 = periodo(preset, de, ate)
+    nm = n_minimo(con)
     rs = _respostas(con, d1.isoformat(), d2.isoformat(), sessao)
     cv, rp = _taxa(con, d1.isoformat(), d2.isoformat(), sessao)
     atual = calcular(rs, cv, rp)
+    atual["poucas"] = 0 < atual["n"] < nm
     out = {"periodo": {"de": d1.isoformat(), "ate": d2.isoformat(), "preset": preset or "personalizado"}, "sessao": sessao, "atual": atual,
-           "serie": _serie(rs, d1, d2), "n_min": N_MIN, "nota_metodo": NOTA_METODO,
+           "serie": _serie(rs, d1, d2, nm), "n_min": nm, "nota_metodo": NOTA_METODO,
            "sessoes": [r[0] for r in con.execute(f"SELECT DISTINCT sessao FROM pesquisa_resposta WHERE sessao IS NOT NULL AND sessao<>'' AND teste=0 AND {SO_VISITA} ORDER BY sessao DESC LIMIT 200")],
            "total_guardadas": con.execute(f"SELECT COUNT(*) FROM pesquisa_resposta WHERE {SO_VISITA}").fetchone()[0],
            "trechos": trechos(rs)}
@@ -967,8 +1010,7 @@ def painel(con, preset: str = "trimestre", de: str = "", ate: str = "", sessao: 
         ant = calcular(ra, cva, rpa)
         out["anterior"] = {"de": p1.isoformat(), "ate": p2.isoformat(), "n": ant["n"],
                            "kpis": _kpis(ant)}
-        k1 = _kpis(atual)
-        out["deltas"] = {k: _delta(k1[k], out["anterior"]["kpis"][k]) for k in k1}
+        out["deltas"] = deltas(_kpis(atual), out["anterior"]["kpis"], atual["n"], ant["n"], nm)
     out["kpis"] = _kpis(atual)
     out["turmas"] = por_resposta(con, preset, de, ate, sessao)["turmas"]   # 30/11/2026: resumo por visita (sessão), sem nome
     return out
@@ -1166,6 +1208,113 @@ def ver_abertas(preset: str = "trimestre", de: str = "", ate: str = "", sessao: 
     con = connect()
     try:
         return abertas(con, preset, de, ate, sessao, q, nota if nota in ("promotor", "neutro", "detrator") else "", tema)
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------- "Ver quem respondeu" (só admin e master, com registro)
+NOTA_IDENTIDADE = "Use para retornar ao visitante; as respostas são tratadas de forma agregada nos relatórios."
+SEM_CONVITE = "Resposta sem convite: não identificada"
+
+
+def _primeiro_nome(nome) -> str:
+    return (_txt(nome, 80).split(" ") or [""])[0]
+
+
+def _identidade_visita(con, convite: str) -> dict:
+    """Convite → ingresso (comprador) e, se o convite foi de uma pessoa do ingresso, também ela. Só aqui dentro; nunca no log."""
+    c = con.execute("SELECT ingresso_site_id, pessoa_n, sessao FROM pesquisa_convite WHERE token=?", (convite,)).fetchone()
+    if not c:
+        return {"identificada": False, "resultado": "convite_desconhecido", "motivo": "Convite não encontrado no painel: não identificada"}
+    i = con.execute("SELECT * FROM ingresso WHERE site_id=?", (c["ingresso_site_id"],)).fetchone()
+    vz = visita_da_sessao(con, c["sessao"] or "")
+    out = {"identificada": True, "resultado": "identificada", "sessao": c["sessao"] or "", "visita": vz.get("visita", ""),
+           "data_visita": vz.get("data", ""), "hora_visita": vz.get("hora", "")}
+    if not i:
+        return {**out, "identificada": False, "resultado": "convite_desconhecido", "motivo": "Ingresso não está mais no painel: não identificada"}
+    if "anonimizado" in i.keys() and i["anonimizado"]:
+        return {**out, "identificada": False, "resultado": "apagado", "motivo": "Dados apagados a pedido (LGPD): não identificada"}
+    out.update(nome=_primeiro_nome(i["nome"]), email=(i["email"] or "").strip(), telefone=(i["telefone"] or "").strip() if "telefone" in i.keys() else "",
+               ingresso=(i["codigo"] or "") if "codigo" in i.keys() else "", quem="comprador do ingresso")
+    if c["pessoa_n"]:
+        try:
+            p = con.execute("SELECT nome, email, anonimizado FROM ingresso_pessoa WHERE site_id=? AND n=?", (c["ingresso_site_id"], c["pessoa_n"])).fetchone()
+        except Exception:  # noqa: BLE001  (banco sem ingresso por pessoa)
+            p = None
+        if p and not p["anonimizado"]:
+            out["pessoa"] = {"nome": _primeiro_nome(p["nome"]), "email": (p["email"] or "").strip(), "n": c["pessoa_n"]}
+    return out
+
+
+def _identidade_acervo(con, convite: str) -> dict:
+    """Convite do acervo → o download (uso_download) da pessoa."""
+    try:
+        c = con.execute("SELECT uso_id, material, baixado_em FROM pesquisa_acervo_convite WHERE token=?", (convite,)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 273)
+        c = None
+    if not c:
+        return {"identificada": False, "resultado": "convite_desconhecido", "motivo": "Convite não encontrado no painel: não identificada"}
+    u = con.execute("SELECT * FROM uso_download WHERE id=?", (c["uso_id"],)).fetchone()
+    out = {"identificada": True, "resultado": "identificada", "material": c["material"] or "", "baixado_em": c["baixado_em"] or ""}
+    if not u:
+        return {**out, "identificada": False, "resultado": "convite_desconhecido", "motivo": "Download não está mais no painel: não identificada"}
+    if u["anonimizada"] or not (u["email"] or "").strip():
+        return {**out, "identificada": False, "resultado": "apagado", "motivo": "Dados apagados a pedido (LGPD): não identificada"}
+    out.update(nome=_primeiro_nome(u["nome"]), email=(u["email"] or "").strip(), telefone=(u["telefone"] or "").strip(),
+               instituicao=_txt(u["instituicao"], 120), quem="quem baixou o material")
+    return out
+
+
+def identidade(con, rid: int, u: dict) -> dict:
+    """Rafael, 30/11/2026: saber quem deu a nota baixa. Só admin/master (a rota exige). Cada consulta vai para
+    pesquisa_identidade_acesso (quem, quando, qual resposta, resultado), sem o dado revelado. Resposta sem convite (cartaz/QR):
+    "Resposta sem convite: não identificada"."""
+    r = con.execute("SELECT id, convite, COALESCE(tipo,'visita') AS tipo FROM pesquisa_resposta WHERE id=?", (rid,)).fetchone()
+    if not r:
+        raise HTTPException(404, "Resposta não encontrada")
+    tok = (r["convite"] or "").strip()
+    if not tok:
+        out = {"identificada": False, "resultado": "sem_convite", "motivo": SEM_CONVITE}
+    else:
+        out = _identidade_acervo(con, tok) if r["tipo"] == "acervo" else _identidade_visita(con, tok)
+    con.execute("INSERT INTO pesquisa_identidade_acesso (resposta_id, tipo, usuario_id, usuario, resultado) VALUES (?,?,?,?,?)",
+                (rid, r["tipo"], u.get("id"), _txt(u.get("nome") or u.get("email"), 120), out["resultado"]))
+    con.commit()
+    return {**out, "resposta": rid, "tipo": r["tipo"], "nota": NOTA_IDENTIDADE}
+
+
+def acessos_identidade(con, limite: int = 200) -> list:
+    """Registro das consultas (sem nome, e-mail nem telefone de quem respondeu)."""
+    try:
+        rs = list(con.execute("SELECT a.em, a.usuario, a.resposta_id, a.tipo, a.resultado, r.respondida_em, r.sessao FROM pesquisa_identidade_acesso a "
+                              "LEFT JOIN pesquisa_resposta r ON r.id=a.resposta_id ORDER BY a.id DESC LIMIT ?", (limite,)))
+    except Exception:  # noqa: BLE001  (banco sem a migração 276)
+        return []
+    out, cache = [], {}
+    for x in rs:
+        quando = (_dt(x["em"]) or _agora()).replace(tzinfo=timezone.utc).astimezone(FUSO).strftime("%d/%m/%Y %H:%M")
+        resp = (_dt(x["respondida_em"]).replace(tzinfo=timezone.utc).astimezone(FUSO).strftime("%d/%m/%Y %H:%M") if _dt(x["respondida_em"]) else "")
+        vz = visita_da_sessao(con, x["sessao"], cache) if x["tipo"] != "acervo" and x["sessao"] else {}
+        out.append({"em": quando, "usuario": x["usuario"] or "", "resposta": x["resposta_id"], "tipo": x["tipo"], "resultado": x["resultado"],
+                    "respondida_em": resp, "visita": f"{vz['visita']} · {vz['data']} {vz['hora']}".strip() if vz else ""})
+    return out
+
+
+@router.post("/respostas/{rid}/identidade")
+def ver_identidade(rid: int, u: dict = Depends(auth.exige("admin"))):
+    con = connect()
+    try:
+        corpo = identidade(con, rid, u)
+    finally:
+        con.close()
+    return Response(json.dumps(corpo, ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/identidade/acessos")
+def ver_acessos_identidade(u: dict = Depends(auth.exige("admin"))) -> dict:
+    con = connect()
+    try:
+        return {"itens": acessos_identidade(con), "nota": NOTA_IDENTIDADE}
     finally:
         con.close()
 
@@ -1475,25 +1624,28 @@ def desligar_pessoa(con, email: str) -> int:
 # ---------------------------------------------------------------- exportações
 def _cel(v):
     if v is None:
-        return "n insuficiente"
+        return "sem respostas"
     return str(v).replace(".", ",") if isinstance(v, float) else v
 
 
 def _linhas_agregadas(p: dict) -> list:
     a = p["atual"]
     L = [("Período", f"{p['periodo']['de']} a {p['periodo']['ate']}", "", ""), ("Respostas (n)", a["n"], "", "")]
+    if a.get("poucas"):
+        L.append(("Aviso", f"poucas respostas (n={a['n']}): ainda é só um indício", "", ""))
     L += [("Satisfação geral (média 1–5)", _cel(a["satisfacao"]["media"]), a["satisfacao"]["n"], ""),
           ("Satisfação geral: % notas 4 e 5", _cel(a["satisfacao"]["pct45"]), a["satisfacao"]["n"], ""),
           ("NPS", _cel(a["nps"]["valor"]), a["nps"]["n"], f"promotores {a['nps']['promotores']} · neutros {a['nps']['neutros']} · detratores {a['nps']['detratores']}"),
-          ("Voltaria: % notas 4 e 5", _cel(a["voltaria"]["pct45"]), a["voltaria"]["n"], ""),
           ("Alguma dificuldade de acesso (%)", _cel(a["dificuldade"]["pct"]), a["dificuldade"]["n"], "")]
+    if a["voltaria"].get("perguntado", True):
+        L.insert(-1, ("Voltaria: % notas 4 e 5", _cel(a["voltaria"]["pct45"]), a["voltaria"]["n"], ""))
     if a.get("taxa_resposta"):
         L.append(("Taxa de resposta (%)", _cel(a["taxa_resposta"]["pct"]), a["taxa_resposta"]["convites"], f"{a['taxa_resposta']['respondidos']} responderam"))
     for x in a["aspectos"]:
         L.append((f"Aspecto: {x['rotulo']} (média)", _cel(x["media"]), x["n"], f"não se aplica: {x['na']}"))
     for x in a["impacto"]:
         L.append((f"Impacto: {x['rotulo']} (% concorda)", _cel(x["concorda"]), x["n"], f"não sei avaliar: {x['nao_sei']}"))
-    for d in a["distribuicoes"] + list(a["canais"].values()):
+    for d in a["distribuicoes"] + [c for c in a["canais"].values() if c.get("perguntado", True)]:
         for i in d["itens"]:
             L.append((f"{d['titulo']}: {i['rotulo']}", _cel(i["pct"]), d["n"], f"{i['n']} respostas"))
     for t in a["dificuldade"]["tipos"]:

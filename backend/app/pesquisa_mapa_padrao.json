@@ -1,10 +1,10 @@
 {
  "form_id": "jePYea",
  "workspace_id": "mDPXb5",
- "status": "DRAFT",
+ "status": "PUBLISHED",
  "edit_url": "https://tally.so/forms/jePYea/edit",
  "public_url": "https://tally.so/r/jePYea",
- "observacao": "uuid/groupUuid são os ids dos blocos no Tally (preservados após criação). O webhook do Tally manda cada campo com 'key' (ex.: question_xxx) e 'label'; como o formulário está em rascunho, a lista de perguntas da API (/forms/jePYea/questions) ainda vem vazia — confirmar as chaves question_* depois de publicar e, enquanto isso, casar pelo label exato abaixo. Matriz (q2, q18): o webhook manda a pergunta da matriz com cada linha; casar a linha pelo texto.",
+ "observacao": "Formulário publicado (30/11/2026). Cada campo tem question_id/webhook_key (chave 'question_<id>' que o webhook do Tally manda); sem a chave, casa pelo label ou por um dos 'aliases' (textos antigos). Os aspectos (q2_*) e o impacto (q18_*) viraram escalas separadas de 1 a 5 no formulário publicado; a forma 'matriz' continua (média, % 4 e 5). Campos com 'legado': true não estão no formulário publicado (ficam para respostas antigas e só aparecem na tela se tiverem resposta).",
  "campos": {
   "sessao": {
    "tipo": "HIDDEN_FIELD",
@@ -26,56 +26,84 @@
    "escala": [
     1,
     5
-   ]
+   ],
+   "question_id": "BAZKPR",
+   "webhook_key": "question_BAZKPR"
   },
   "q2_recepcao": {
    "tipo": "MATRIX_ROW",
-   "label": "Recepção e atendimento da equipe",
+   "label": "Acolhimento e recepção",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "2a07cf33-883e-4345-9adc-8b9f56685f57"
-  },
-  "q2_informacoes": {
-   "tipo": "MATRIX_ROW",
-   "label": "Clareza e qualidade das informações apresentadas",
-   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
-   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "0ebc2ace-3211-449f-b2a0-a4ff46c91ff7"
+   "uuid": "2a07cf33-883e-4345-9adc-8b9f56685f57",
+   "aliases": [
+    "Recepção e atendimento da equipe"
+   ],
+   "question_id": "LvXg0j",
+   "webhook_key": "question_LvXg0j"
   },
   "q2_mediacao": {
    "tipo": "MATRIX_ROW",
-   "label": "Conhecimento e condução da equipe de mediação",
+   "label": "Mediação e condução da visita",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "1d60f423-7e25-4a7f-a90c-617746296c24"
+   "uuid": "1d60f423-7e25-4a7f-a90c-617746296c24",
+   "aliases": [
+    "Conhecimento e condução da equipe de mediação"
+   ],
+   "question_id": "pRGMVq",
+   "webhook_key": "question_pRGMVq"
+  },
+  "q2_informacoes": {
+   "tipo": "MATRIX_ROW",
+   "label": "Conteúdo e informações apresentadas",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
+   "uuid": "0ebc2ace-3211-449f-b2a0-a4ff46c91ff7",
+   "aliases": [
+    "Clareza e qualidade das informações apresentadas"
+   ],
+   "question_id": "1DMxEQ",
+   "webhook_key": "question_1DMxEQ"
+  },
+  "q2_conservacao": {
+   "tipo": "MATRIX_ROW",
+   "label": "Conservação e apresentação da casa",
+   "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
+   "question_id": "JXLg04",
+   "webhook_key": "question_JXLg04"
   },
   "q2_organizacao": {
    "tipo": "MATRIX_ROW",
    "label": "Organização e duração da visita",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "74c5484b-c05f-44af-9704-ae46fdf1cbf3"
+   "uuid": "74c5484b-c05f-44af-9704-ae46fdf1cbf3",
+   "legado": true
   },
   "q2_agendamento": {
    "tipo": "MATRIX_ROW",
    "label": "Facilidade de agendamento e compra do ingresso",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "2992d702-7ffe-406d-9e6c-509d304aa784"
+   "uuid": "2992d702-7ffe-406d-9e6c-509d304aa784",
+   "legado": true
   },
   "q2_acesso": {
    "tipo": "MATRIX_ROW",
    "label": "Conforto e condições de acesso",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "dd58ed27-c2b0-4f82-854d-8877fcc9d959"
+   "uuid": "dd58ed27-c2b0-4f82-854d-8877fcc9d959",
+   "legado": true
   },
   "q2_valor": {
    "tipo": "MATRIX_ROW",
    "label": "Relação entre o valor do ingresso e a experiência oferecida",
    "pergunta": "2. Como você avalia os seguintes aspectos da visita?",
    "groupUuid": "82d6c52b-0671-4936-b13d-6d71056441a1",
-   "uuid": "20688f28-1847-43e0-9b5f-8684acdd74d9"
+   "uuid": "20688f28-1847-43e0-9b5f-8684acdd74d9",
+   "legado": true
   },
   "q3": {
    "tipo": "LINEAR_SCALE",
@@ -85,13 +113,17 @@
    "escala": [
     0,
     10
-   ]
+   ],
+   "question_id": "vE4rQl",
+   "webhook_key": "question_vE4rQl"
   },
   "q4": {
    "tipo": "TEXTAREA",
    "label": "4. O que mais chamou sua atenção durante a visita?",
    "groupUuid": "9b2527be-4346-4cb7-9d43-912f8eb191dc",
-   "uuid": "83863fe8-787b-40ca-a0f5-72a9d72c7d7c"
+   "uuid": "83863fe8-787b-40ca-a0f5-72a9d72c7d7c",
+   "question_id": "KvLeqX",
+   "webhook_key": "question_KvLeqX"
   },
   "q5": {
    "tipo": "CHECKBOXES",
@@ -104,13 +136,20 @@
     "Sim, relacionada ao agendamento, deslocamento ou localização": "adf33e7e-e0fb-4bb9-9d96-a6b0ccbbb571",
     "Outra dificuldade": "9f7655cc-eca0-434e-9aa7-172d18794164",
     "Prefiro não responder": "a383c2a9-be29-4461-a481-988590ec3e45"
-   }
+   },
+   "question_id": "LvXzQl",
+   "webhook_key": "question_LvXzQl"
   },
   "q5_detalhe": {
    "tipo": "TEXTAREA",
-   "label": "Se houve dificuldade, conte o que aconteceu (opcional).",
+   "label": "Se houve dificuldade, conte o que aconteceu.",
    "groupUuid": "9c291914-c3c7-456d-a5de-828ce4ba9b04",
-   "uuid": "6de7cf3e-1cce-4b1c-a3d9-22babb4e775a"
+   "uuid": "6de7cf3e-1cce-4b1c-a3d9-22babb4e775a",
+   "aliases": [
+    "Se houve dificuldade, conte o que aconteceu (opcional)."
+   ],
+   "question_id": "pRGdl8",
+   "webhook_key": "question_pRGdl8"
   },
   "q6": {
    "tipo": "MULTIPLE_CHOICE",
@@ -125,25 +164,36 @@
     "55 a 64 anos": "f06813e4-48bd-4c57-9e2e-202e2f8cd1d2",
     "65 anos ou mais": "8641c71e-cd8a-4f00-a15a-6ddcaeaf3c18",
     "Prefiro não responder": "31a332f7-1abc-4cfd-8616-f77a9d9e1505"
-   }
+   },
+   "question_id": "1DMk11",
+   "webhook_key": "question_1DMk11"
   },
   "q7_municipio": {
    "tipo": "INPUT_TEXT",
    "label": "Município",
    "groupUuid": "0820964d-d6d1-4958-9e0b-632227f52dd9",
-   "uuid": "516558c1-7296-453d-8727-ee1b3eb61773"
+   "uuid": "516558c1-7296-453d-8727-ee1b3eb61773",
+   "aliases": [
+    "7. Em qual município, estado e país você reside?"
+   ],
+   "question_id": "MvLD9k",
+   "webhook_key": "question_MvLD9k"
   },
   "q7_estado": {
    "tipo": "INPUT_TEXT",
    "label": "Estado",
    "groupUuid": "e24ea846-43a9-4685-ac20-0bb16baf414c",
-   "uuid": "cb71c206-4fee-4411-a1b0-37649b41957c"
+   "uuid": "cb71c206-4fee-4411-a1b0-37649b41957c",
+   "question_id": "JXLdaK",
+   "webhook_key": "question_JXLdaK"
   },
   "q7_pais": {
    "tipo": "INPUT_TEXT",
    "label": "País",
    "groupUuid": "4d662d4e-380d-41a5-b654-6dc97ae87fcd",
-   "uuid": "60f7ec17-6bb1-42a9-b2c1-dd6d5f15a8a5"
+   "uuid": "60f7ec17-6bb1-42a9-b2c1-dd6d5f15a8a5",
+   "question_id": "gYLeyD",
+   "webhook_key": "question_gYLeyD"
   },
   "q8": {
    "tipo": "MULTIPLE_CHOICE",
@@ -158,13 +208,16 @@
     "Pós-graduação em andamento ou concluída": "5aac15da-df0f-452a-90ac-89c64927224d",
     "Outro": "928bc089-7e79-413d-9a71-848d629f4808",
     "Prefiro não responder": "c02aaf21-b9f5-4ce9-9b5f-51941e8d67bb"
-   }
+   },
+   "question_id": "yjxNKX",
+   "webhook_key": "question_yjxNKX"
   },
   "q9": {
    "tipo": "INPUT_TEXT",
    "label": "9. Qual é sua área de atuação profissional ou de estudo?",
    "groupUuid": "c70e02eb-27da-41ec-8c28-2a7bc6e3b659",
-   "uuid": "91e9bd9f-a884-4816-be13-84466ae936f3"
+   "uuid": "91e9bd9f-a884-4816-be13-84466ae936f3",
+   "legado": true
   },
   "q10": {
    "tipo": "CHECKBOXES",
@@ -179,7 +232,9 @@
     "Visitante sem vínculo profissional ou acadêmico com a área": "7042969b-cea7-48e6-9e68-237ebe462ce7",
     "Outra": "3b664512-8154-431f-b845-8c4a12ca6fc4",
     "Prefiro não responder": "d539b2a0-fc9f-4661-9580-aa0b7d79578a"
-   }
+   },
+   "question_id": "8AGzvz",
+   "webhook_key": "question_8AGzvz"
   },
   "q11": {
    "tipo": "MULTIPLE_CHOICE",
@@ -191,7 +246,9 @@
     "Algumas vezes por ano": "99c1cf7b-152f-4a1e-a462-d786ef950733",
     "Pelo menos uma vez por mês": "f26c2043-1943-483e-869d-94198ac65e01",
     "Prefiro não responder": "8624deb7-8029-4367-bf01-f0d82e4448e2"
-   }
+   },
+   "question_id": "01L72B",
+   "webhook_key": "question_01L72B"
   },
   "q12": {
    "tipo": "MULTIPLE_CHOICE",
@@ -201,7 +258,9 @@
     "Sim": "402d0fc3-5658-4b4f-ae38-8e3d3de044a1",
     "Não": "82feb928-f5e2-4cc2-b284-92c0d1f91cdb",
     "Não sei": "08743721-b876-4682-8c17-3a0c95ce99ab"
-   }
+   },
+   "question_id": "z2ZNpM",
+   "webhook_key": "question_z2ZNpM"
   },
   "q13": {
    "tipo": "MULTIPLE_CHOICE",
@@ -217,7 +276,8 @@
     "Evento ou instituição parceira": "5c2dc18f-a076-44a7-b51c-0c469c03b844",
     "Ainda não conhecia a CAMP antes desta visita": "8c22fe1a-f473-449a-8d63-958c46c31a8a",
     "Outro": "d3af3642-16ee-4ec3-a167-b65de712ebed"
-   }
+   },
+   "legado": true
   },
   "q14": {
    "tipo": "MULTIPLE_CHOICE",
@@ -233,7 +293,9 @@
     "Evento ou instituição parceira": "044be889-2789-4024-88ff-f68113b32548",
     "Site da Residência João Marino": "e2decbee-8fcc-4c50-a7d9-878887e22fa0",
     "Outro": "42137aa6-176a-4685-bc80-f4ecf9185d88"
-   }
+   },
+   "question_id": "dKlNLd",
+   "webhook_key": "question_dKlNLd"
   },
   "q15": {
    "tipo": "MULTIPLE_CHOICE",
@@ -247,7 +309,9 @@
     "Lazer ou turismo cultural": "3cbca8af-f890-48eb-a3c5-46b4bcc4d336",
     "Indicação de alguém": "cac4d0ba-4981-480b-a2fe-7a7c62854708",
     "Outra": "5726bd79-db53-4288-b6a9-8d1f5760915c"
-   }
+   },
+   "question_id": "YprREW",
+   "webhook_key": "question_YprREW"
   },
   "q16": {
    "tipo": "CHECKBOXES",
@@ -263,7 +327,9 @@
     "Programa Amigos da CAMP": "3e52b036-b632-4374-8aa2-dfb56e28cf18",
     "Nenhuma no momento": "1f91baa5-dbd7-4344-b230-3870e7b2de60",
     "Outras": "ae15a361-84cd-46f6-a737-b64fecfd040b"
-   }
+   },
+   "question_id": "DA5KrN",
+   "webhook_key": "question_DA5KrN"
   },
   "q17": {
    "tipo": "CHECKBOXES",
@@ -276,35 +342,46 @@
     "Site institucional": "2a1e9edc-4b20-43a9-8455-ea3c3719f682",
     "Outros": "fd314546-e455-49d0-aa75-ee916cfb6e3f",
     "Não tenho interesse no momento": "53100420-fbe3-416c-aa0e-260a839662d4"
-   }
+   },
+   "question_id": "lKLqoN",
+   "webhook_key": "question_lKLqoN"
   },
   "q18_conhecimento": {
    "tipo": "MATRIX_ROW",
    "label": "A visita ampliou meu conhecimento sobre a arquitetura moderna paulista.",
    "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
    "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
-   "uuid": "a5dbb262-2e71-497f-aee4-99fee0f9934f"
+   "uuid": "a5dbb262-2e71-497f-aee4-99fee0f9934f",
+   "question_id": "yjxGDB",
+   "webhook_key": "question_yjxGDB"
   },
   "q18_preservacao": {
    "tipo": "MATRIX_ROW",
-   "label": "A visita me ajudou a compreender a importância da preservação do patrimônio arquitetônico.",
+   "label": "Passei a valorizar mais a preservação de casas e acervos de arquitetura",
    "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
    "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
-   "uuid": "793a6e6b-7394-4256-8dcb-00b497370dba"
+   "uuid": "793a6e6b-7394-4256-8dcb-00b497370dba",
+   "aliases": [
+    "A visita me ajudou a compreender a importância da preservação do patrimônio arquitetônico."
+   ],
+   "question_id": "8AGWeO",
+   "webhook_key": "question_8AGWeO"
   },
   "q18_interesse": {
    "tipo": "MATRIX_ROW",
    "label": "A experiência despertou meu interesse em conhecer outras obras de arquitetura.",
    "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
    "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
-   "uuid": "56e795a8-6414-49f2-8355-1843c9e87f6a"
+   "uuid": "56e795a8-6414-49f2-8355-1843c9e87f6a",
+   "legado": true
   },
   "q18_instituicoes": {
    "tipo": "MATRIX_ROW",
    "label": "Passei a compreender melhor o papel das instituições culturais na preservação da memória da arquitetura.",
    "pergunta": "18. Em que medida você concorda com as afirmações abaixo?",
    "groupUuid": "8c137658-62b9-4bfc-a1be-6a8a05a89921",
-   "uuid": "7e418662-1a2b-40ac-b63c-1891454a0ccc"
+   "uuid": "7e418662-1a2b-40ac-b63c-1891454a0ccc",
+   "legado": true
   },
   "q19": {
    "tipo": "LINEAR_SCALE",
@@ -314,13 +391,16 @@
    "escala": [
     1,
     5
-   ]
+   ],
+   "legado": true
   },
   "q20": {
    "tipo": "TEXTAREA",
    "label": "20. O que poderíamos melhorar ou oferecer em futuras visitas?",
    "groupUuid": "73072b7d-0e15-4c18-88a3-6151055fc210",
-   "uuid": "2e625697-b447-4c63-878a-c8f8dcb46d40"
+   "uuid": "2e625697-b447-4c63-878a-c8f8dcb46d40",
+   "question_id": "GXLKNL",
+   "webhook_key": "question_GXLKNL"
   },
   "q21": {
    "tipo": "MULTIPLE_CHOICE",
@@ -329,13 +409,15 @@
    "opcoes": {
     "Sim, autorizo o envio de comunicações institucionais da CAMP e entendo que posso cancelar essa autorização a qualquer momento.": "2fade96a-1312-4cb8-ac7d-9f60268de35c",
     "Não": "319c2a84-dd7b-41fb-9606-925eff1b0437"
-   }
+   },
+   "legado": true
   },
   "q21_email": {
    "tipo": "INPUT_EMAIL",
    "label": "Seu e-mail",
    "groupUuid": "7097257f-78e4-4d5c-b901-7e009c06a731",
-   "uuid": "9a01d156-9aac-4628-8f1d-2eb25328ca0b"
+   "uuid": "9a01d156-9aac-4628-8f1d-2eb25328ca0b",
+   "legado": true
   }
  }
 }
