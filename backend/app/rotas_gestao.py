@@ -939,6 +939,36 @@ def site_envios_pausar(u: dict = Depends(auth.exige("admin"))) -> dict:
     return portao_site.estado()
 
 
+# ---- CAMP-SINC (02/12/2026): a rotina única de sincronização com o site (sincronizacao.py) ----
+@router.get("/sincronizacao")
+def sincronizacao_situacao(u: dict = Depends(auth.exige("leitura"))) -> dict:
+    """Máquinas → Sincronização com o site: uma linha por tarefa (ritmo, última vez, resultado, duração, próxima) e o portão do site."""
+    from . import sincronizacao
+    return sincronizacao.situacao()
+
+
+class _SincAgora(BaseModel):
+    tarefa: str | None = None
+
+
+@router.post("/sincronizacao/agora")
+def sincronizacao_agora(body: _SincAgora | None = None, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """'Sincronizar tudo agora' (sem tarefa) ou 'Rodar agora' (uma tarefa): em segundo plano, depois da volta que estiver rodando."""
+    from . import sincronizacao
+    so = (body.tarefa if body else None) or None
+    r = sincronizacao.disparar_em_segundo_plano(forcar=True, so=so)
+    if r.get("erro"):
+        raise HTTPException(400, "Tarefa desconhecida.")
+    con = connect()
+    try:
+        con.execute("INSERT INTO evento (entidade, codigo, tipo, ator, detalhe) VALUES ('site', 'sincronizacao', 'sincronizacao_manual', ?, ?)",
+                    (u["email"], so or "tudo"))
+        con.commit()
+    finally:
+        con.close()
+    return r
+
+
 @router.post("/site/envios/retomar")
 def site_envios_retomar(u: dict = Depends(auth.exige("admin"))) -> dict:
     """Retomar agora: desliga a pausa manual e fecha o disjuntor (o próximo envio vai na hora; se o site falhar de novo, ele reabre)."""

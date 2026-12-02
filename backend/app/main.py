@@ -174,20 +174,18 @@ async def _startup() -> None:
     except Exception:  # noqa: BLE001  (nunca impede o painel de subir)
         pass
     import asyncio
-    asyncio.create_task(_sincronizacao_periodica())
+    # CAMP-SINC (02/12/2026): UMA rotina para tudo que fala com o site (pedidos, Amigos, ingressos, cobranças, pesquisa, vouchers,
+    # produções, doações, patrocínios, Mercado Pago, e-mails, downloads, visitas, pessoas no site agora, correções pendentes, LGPD e
+    # a sincronização do acervo): uma tarefa por vez, em ordem de prioridade, cada uma no ritmo que já tinha. Ver sincronizacao.py.
+    from . import sincronizacao
+    asyncio.create_task(sincronizacao.rotina())
     asyncio.create_task(_coleta_qnap_periodica())
-    asyncio.create_task(_coleta_uso_periodica())
-    asyncio.create_task(_coleta_visitas_periodica())
     asyncio.create_task(_alertas_periodicos())
-    asyncio.create_task(_lgpd_periodica())
-    asyncio.create_task(_reconciliacao_noturna())
-    asyncio.create_task(_coleta_pedidos_site_periodica())
-    asyncio.create_task(_fila_correcao_site_periodica())
+    asyncio.create_task(_reconciliacao_noturna())          # QNAP (não fala com o site)
     asyncio.create_task(_resumo_diario_periodico())
     asyncio.create_task(_retrato_qualidade_periodico())   # Tarefas de hoje: retrato do índice a cada hora
     asyncio.create_task(_aquecer_sondas())                # UX-12: a 1ª abertura de Máquinas já encontra as estações medidas
     asyncio.create_task(_coleta_clima_periodica())        # clima das salas (sensores Tuya); clima.coleta_min = 0 (padrão) desliga
-    asyncio.create_task(_site_agora_periodica())          # tablet de parede: pessoas no site agora; parede.site_agora_min = 0 (padrão) desliga
 
 
 async def _aquecer_sondas() -> None:
@@ -200,116 +198,6 @@ async def _aquecer_sondas() -> None:
         await asyncio.to_thread(estacoes, 0, {"papel": "leitura", "email": "sistema"})
     except Exception:  # noqa: BLE001  (nunca impede o painel de subir)
         pass
-
-
-async def _fila_correcao_site_periodica() -> None:
-    """REF-006: retoma correções locais que o WordPress não confirmou.
-
-    Só trabalha na fila SQLite; nenhuma varredura de QNAP nem chamada de rede
-    dentro de uma requisição. A flag já existente de envio automático continua
-    controlando a execução.
-    """
-    import asyncio
-    from .fila_correcao_site import executar_pendentes
-    await asyncio.sleep(75)
-    while True:
-        try:
-            resultado = await asyncio.to_thread(executar_pendentes)
-            if resultado.get("falhas"):
-                log_registrar(logging.WARNING, "site_correcao_retry",
-                              "Correções ao site ainda pendentes", quantidade=len(resultado["falhas"]))
-        except Exception as e:  # noqa: BLE001
-            log_registrar(logging.ERROR, "site_correcao_retry",
-                          "Falha na fila de correções", erro_tipo=type(e).__name__)
-        await asyncio.sleep(120)
-
-
-async def _coleta_pedidos_site_periodica() -> None:
-    """CAMP-013: busca no site os pedidos e correções (e, junto, reenvia os redirecionamentos pendentes, CAMP-014) a cada site.coleta_pedidos_min (padrão 10; 0 desliga)."""
-    import asyncio
-    from . import coletor_pedidos_site as cp
-    await asyncio.sleep(45)
-    while True:
-        minutos = 10
-        try:
-            con = connect()
-            minutos = cp._minutos(con)
-            con.close()
-            if minutos > 0:
-                await asyncio.to_thread(cp.coletar)
-                try:
-                    from . import inscricoes   # 02/11/2026 (contrato 1.6): separada dos pedidos; nunca levanta
-                    await asyncio.to_thread(inscricoes.coletar)
-                except Exception:  # noqa: BLE001
-                    pass
-                try:
-                    from . import redir_site
-                    await asyncio.to_thread(redir_site.enviar_pendentes)
-                except ImportError:
-                    pass
-                try:            # 15/11: registros antigos de folhas movidas que ainda estão públicos no site (nunca levanta)
-                    from . import mover_site
-                    await asyncio.to_thread(mover_site.esconder_pendentes)
-                except ImportError:
-                    pass
-            try:                # 18/11/2026: Amigos da CAMP (contrato 1.11), no ritmo próprio (amigos.coleta_min; nunca levanta)
-                from . import amigos
-                await asyncio.to_thread(amigos.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # 18/11/2026: quem aceita e-mails da CAMP e a situação no Sender (contrato 1.15; emkt.coleta_min; nunca levanta)
-                from . import contatos_emkt
-                await asyncio.to_thread(contatos_emkt.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-INGRESSOS: ingressos da visita guiada (contrato 1.18), no ritmo próprio (ingressos.coleta_min; nunca levanta)
-                from . import ingressos
-                await asyncio.to_thread(ingressos.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-COB: situação das cobranças avulsas (contrato 1.19), no ritmo próprio (cobrancas.coleta_min; nunca levanta)
-                from . import cobrancas
-                await asyncio.to_thread(cobrancas.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-PESQUISA: respostas da pesquisa de público e convites (contrato 1.40; pesquisa.coleta_min; envio desligado por padrão; nunca levanta)
-                from . import pesquisa
-                await asyncio.to_thread(pesquisa.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-VOUCHER: manda ao site os códigos novos/cancelados (só o hash) e lê os usados (vouchers.coleta_min; nunca levanta)
-                from . import vouchers
-                await asyncio.to_thread(vouchers.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-DOA-ACERVO: intenções de doação de acervo (contrato 1.20), no ritmo próprio (doacoes_acervo.coleta_min; nunca levanta)
-                from . import doacoes_acervo
-                await asyncio.to_thread(doacoes_acervo.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-PAT-EMPRESA: propostas de patrocínio (contrato 1.31), no ritmo próprio (patrocinios.coleta_min; nunca levanta)
-                from . import patrocinios
-                await asyncio.to_thread(patrocinios.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-PRODUCOES: pedidos de Casas para produções (contrato 1.43), no ritmo próprio (producoes.coleta_min; nunca levanta)
-                from . import producoes
-                await asyncio.to_thread(producoes.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-FIN: pagamentos da conta do Mercado Pago (contrato 1.33), no ritmo próprio (financeiro.mp_coleta_min; nunca levanta)
-                from . import financeiro
-                await asyncio.to_thread(financeiro.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-            try:                # CAMP-EMAIL: e-mails que o site mandou (contrato 1.14), no ritmo próprio (emails.coleta_min; nunca levanta)
-                from . import emails_enviados
-                await asyncio.to_thread(emails_enviados.rodada)
-            except Exception:  # noqa: BLE001
-                pass
-        except Exception as e:  # noqa: BLE001  (nunca derruba o painel)
-            log_registrar(logging.ERROR, "coleta_pedidos_site", f"Falha no coletor de pedidos do site: {type(e).__name__}")
-        await asyncio.sleep(max(1, minutos) * 60 if minutos > 0 else 300)
 
 
 async def _reconciliacao_noturna() -> None:
@@ -330,27 +218,6 @@ async def _reconciliacao_noturna() -> None:
         except Exception as e:  # noqa: BLE001
             log_registrar(logging.ERROR, "qnap_reconciliacao", f"Falha na reconciliação noturna: {type(e).__name__}")
         await asyncio.sleep(600)
-
-
-async def _lgpd_periodica() -> None:
-    """CAMP-050: uma vez por dia, a rotina de guarda de 24 meses (lgpd.modo: simular por padrão) e a repetição do que o site não confirmou."""
-    import asyncio
-    await asyncio.sleep(120)
-    while True:
-        try:
-            def _rodar():
-                from . import lgpd
-                con = connect()
-                try:
-                    if lgpd.precisa_rodar_hoje(con):
-                        lgpd.rodar(con)
-                    lgpd.repetir_pendentes(con)
-                finally:
-                    con.close()
-            await asyncio.to_thread(_rodar)
-        except Exception as e:  # noqa: BLE001
-            log_registrar(logging.ERROR, "lgpd", f"Falha na rotina de LGPD: {type(e).__name__}")
-        await asyncio.sleep(3600)
 
 
 async def _resumo_diario_periodico() -> None:
@@ -434,28 +301,6 @@ async def _alertas_periodicos() -> None:
         except Exception as e:  # noqa: BLE001
             log_registrar(logging.WARNING, "alertas_falhou", str(e)[:200])
         await asyncio.sleep(max(1, minutos or 5) * 60)
-
-
-async def _sincronizacao_periodica() -> None:
-    """Site -> painel a cada N minutos (configuracao 'sync.intervalo_min'; 0 desliga), contados do FIM da última sincronização
-    (automática ou manual). Uma por vez (a manual entra na que está rodando) e adiada durante publicação/envio ao site."""
-    import asyncio
-    from .sincronizador import passo_automatico
-    await asyncio.sleep(60)
-    while True:
-        try:
-            r = await asyncio.to_thread(passo_automatico)
-            if r["acao"] == "adiada":
-                log_registrar(logging.INFO, "sync_adiada", "Sincronização automática adiada", motivo=r.get("motivo"))
-            elif r["acao"] == "rodou":
-                log_registrar(logging.INFO, "sync_end", "Sincronização automática concluída", tarefa_id=r.get("tarefa_id"),
-                              intervalo_min=r.get("intervalo_min"))
-            espera = float(r.get("espera_s") or 60)
-        except Exception as e:  # noqa: BLE001
-            log_registrar(logging.ERROR, "sync_exception", "Falha inesperada na sincronização automática",
-                          erro_tipo=type(e).__name__, exc_info=True)
-            espera = 300
-        await asyncio.sleep(max(1.0, espera))
 
 
 def _rota_log(caminho: str) -> str:
@@ -1039,77 +884,6 @@ def aviso_campvision(d: AvisoCampVision, request: Request) -> dict:
         return r
     finally:
         con.close()
-
-
-def _uso_incremental() -> None:
-    from .uso_formularios import puxar
-    from .wp import WP
-    try:
-        h = WP().h
-    except RuntimeError:
-        return   # sem Application Password: nada a fazer
-    con = connect()
-    try:
-        puxar(h, con)
-    finally:
-        con.close()
-
-
-async def _coleta_uso_periodica() -> None:
-    """Traz as novas entradas do formulário de download do site a cada N minutos (uso.coleta_min; 0 desliga), em segundo plano."""
-    import asyncio
-    await asyncio.sleep(60)
-    while True:
-        minutos = 60
-        try:
-            con = connect()
-            v = con.execute("SELECT valor FROM configuracao WHERE chave='uso.coleta_min'").fetchone()
-            con.close()
-            minutos = int(v[0]) if v and str(v[0]).strip().isdigit() else 60
-            if minutos > 0:
-                await asyncio.to_thread(_uso_incremental)
-        except Exception:  # noqa: BLE001  (nunca derruba o painel; cada coleta registra o próprio erro em uso_coleta)
-            pass
-        await asyncio.sleep(max(minutos, 5) * 60 if minutos > 0 else 300)
-
-
-async def _coleta_visitas_periodica() -> None:
-    """03/11: visitas ao site (GA4 + Search Console) uma vez por dia, depois de visitas.coleta_hora; confere a cada 20 min."""
-    import asyncio
-    from . import visitas
-    await asyncio.sleep(120)
-    while True:
-        try:
-            con = connect()
-            try:
-                vai = visitas.precisa_coletar(con)
-            finally:
-                con.close()
-            if vai:
-                await asyncio.to_thread(visitas.coletar)
-        except Exception:  # noqa: BLE001  (nunca derruba o painel; cada coleta registra o próprio erro em visita_coleta)
-            pass
-        await asyncio.sleep(1200)
-
-
-async def _site_agora_periodica() -> None:
-    """Pessoas no site agora (Google Analytics) para o tablet de parede, a cada N minutos ('parede.site_agora_min'; 0 = desligado, o padrão)."""
-    import asyncio
-    from . import site_agora
-    await asyncio.sleep(50)
-    while True:
-        minutos = 0
-        try:
-            con = connect()
-            try:
-                minutos = site_agora.intervalo_min(con)
-            finally:
-                con.close()
-            if minutos > 0:
-                await asyncio.to_thread(site_agora.coletar)
-        except Exception:  # noqa: BLE001  (nunca derruba o painel; o erro de cada leitura fica em site_agora)
-            pass
-        await asyncio.sleep(max(minutos, 1) * 60 if minutos > 0 else 300)
 
 
 async def _coleta_clima_periodica() -> None:
