@@ -1,6 +1,6 @@
 """CAMP-050 · LGPD no painel: guarda de 24 meses dos dados pessoais e "apagar esta pessoa".
 
-Rotina diária (main._lgpd_periodica) com lgpd.modo = simular (PADRÃO: só conta e registra) ou aplicar (anonimiza). Cobre:
+Rotina diária (sincronizacao.py, tarefa "lgpd") com lgpd.modo = simular (PADRÃO: só conta e registra) ou aplicar (anonimiza). Cobre:
   uso_download (formulário de download), solicitacao + solicitacao_item (pedidos), erro.relatado_por (relatos do site) e os eventos desses pedidos.
 Anonimizar = nome/e-mail/telefone/instituição (e o texto livre do pedido) saem; ficam as contagens (uso, material, datas, itens).
 Não é apagado: pedido com valor/orçamento (obrigação fiscal/contábil) — fica contado em `mantidas_obrigacao_legal`.

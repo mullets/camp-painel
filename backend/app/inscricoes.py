@@ -7,7 +7,7 @@ Coleta (contrato 1.6, docs/CONTRATO_UNICO.md): GET /wp-json/camp/v1/inscricoes (
 currículo (GET /inscricoes/{id}/cv) para a pasta privada inscricoes_cv/ ao lado do banco → COMMIT → POST /inscricoes/confirmar.
 Sem confirmação, o site manda de novo na próxima volta; site_id UNIQUE garante que nada duplica. Uma inscrição cujo PDF não veio
 (rede, arquivo inválido) NÃO é confirmada: tenta de novo na próxima volta. Site ainda sem a rota (404): silêncio, nada registrado
-como falha. Roda junto com a coleta de pedidos (main._coleta_pedidos_site_periodica e "Buscar agora"), separada dela: um erro aqui
+como falha. Roda junto com a coleta de pedidos (sincronizacao.py, tarefa "pedidos", e "Buscar agora"), separada dela: um erro aqui
 nunca atrapalha os pedidos.
 
 Telas: GET /api/inscricoes, GET/PATCH /api/inscricoes/{id}, GET /api/inscricoes/{id}/cv. Dados pessoais: só admin e master.

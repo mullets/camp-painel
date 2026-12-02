@@ -106,6 +106,7 @@ MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7
 MODOS_RAPIDOS |= {"pesquisa_por_resposta"}   # CAMP-PESQUISA 30/11/2026: visita e data por resposta, sem nome (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
+MODOS_RAPIDOS |= {"sincronizacao"}   # CAMP-SINC 02/12/2026: rotina única de sincronização com o site
 MODOS_RAPIDOS |= {"producoes"}   # CAMP-PRODUCOES 02/12/2026: Casas para produções (site falso; contrato 1.43): confirmar só depois do commit, sem duplicar, fotos 404/410, casa com __limpar__, LGPD, site antigo
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
@@ -25434,6 +25435,96 @@ def filho(modo):
         ver("site sem senha configurada: a tela abre com a frase do erro", r.status_code == 200 and d["site"] == "erro" and "Application Password" in d["aviso"])
         ver("o token nunca apareceu em nenhuma resposta guardada", "SEGREDO-SND" not in _j.dumps(res))
         for l in res: print(l)
+    elif modo == "sincronizacao":
+        # CAMP-SINC 02/12/2026 · rotina ÚNICA de sincronização com o site (backend/app/sincronizacao.py): ordem de prioridade, nunca duas
+        # voltas ao mesmo tempo, uma tarefa com erro não para as outras, disjuntor aberto pula o resto, coleta_min=0 desliga, diária 1x/dia,
+        # main.py sem as rotinas separadas, rotas (leitura × admin) e "Rodar agora".
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()
+        import threading as _th, time as _tm, inspect as _ins
+        from datetime import datetime as _DT
+        from fastapi.testclient import TestClient
+        from app import auth, sincronizacao as sc, portao_site as ps
+        from app import main as _main
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        ordem = []
+        def T(chave, prio, ritmo="proprio", cfg=None, padrao=0, hora=None, falha=False, espera=None):
+            def run(forcar):
+                ordem.append(chave)
+                if espera is not None: espera.wait(5)
+                if falha: raise RuntimeError("quebrou")
+                return {"lidos": 1}
+            return sc.Tarefa(chave=chave, nome=chave, prioridade=prio, executar=run, ritmo=ritmo, cfg=cfg, padrao=padrao, hora=hora)
+        # 1) ordem de prioridade (registradas fora de ordem) e 2) erro numa não para as outras
+        sc.TAREFAS[:] = [T("noite", 90, "diaria", hora=0), T("hora", 50), T("quebra", 30, falha=True), T("urgente", 10)]
+        r = sc.volta()
+        ver("ordem: urgentes, depois de hora em hora, depois as diárias", ordem == ["urgente", "quebra", "hora", "noite"], ordem)
+        res_ = {x["chave"]: x["resultado"] for x in r.get("rodou", [])}
+        ver("uma tarefa com erro não impede as outras", res_.get("quebra") == "erro" and res_.get("hora") == "ok" and res_.get("noite") == "ok", res_)
+        c = connect(); g = sc._estado(c, "quebra"); c.close()
+        ver("erro gravado com o tipo, sem detalhe", g.get("resultado") == "erro" and g.get("mensagem") == "RuntimeError" and g.get("ultima_execucao"), g)
+        # 3) diária: uma vez por dia
+        ordem.clear(); sc.volta()
+        ver("diária não roda de novo no mesmo dia", "noite" not in ordem and "hora" in ordem, ordem)
+        _orig = sc._agora
+        sc._agora = lambda: _orig() + __import__("datetime").timedelta(days=1)
+        ordem.clear(); sc.volta(); sc._agora = _orig
+        ver("diária roda no dia seguinte", "noite" in ordem, ordem)
+        # 4) coleta_min = 0 desliga ("min"), e intervalo respeitado
+        c = connect(); c.execute("INSERT OR REPLACE INTO configuracao(chave, valor) VALUES('teste.coleta_min','0')"); c.commit(); c.close()
+        sc.TAREFAS[:] = [T("desl", 10, "min", cfg="teste.coleta_min", padrao=10), T("dez", 20, "min", padrao=10)]
+        ordem.clear(); sc.volta(); sc.volta()
+        ver("coleta_min=0 desliga a tarefa", "desl" not in ordem, ordem)
+        ver("tarefa de 10 min roda uma vez e espera o intervalo", ordem.count("dez") == 1, ordem)
+        st = {t["chave"]: t for t in sc.situacao()["tarefas"]}
+        ver("situação: ritmo 'desligada' e 'a cada 10 min'", st["desl"]["ritmo"] == "desligada" and st["dez"]["ritmo"] == "a cada 10 min", st)
+        ordem.clear(); sc.volta(forcar=True, so="desl")
+        ver("'Rodar agora' roda mesmo desligada", ordem == ["desl"], ordem)
+        # 5) nunca duas ao mesmo tempo
+        trava = _th.Event(); sc.TAREFAS[:] = [T("lenta", 10, espera=trava)]
+        ordem.clear(); th = _th.Thread(target=sc.volta); th.start()
+        for _ in range(50):
+            if ordem: break
+            _tm.sleep(0.05)
+        r2 = sc.volta(forcar=True)
+        sit = sc.situacao()
+        trava.set(); th.join(5)
+        ver("segunda volta enquanto a primeira roda: recusada (ocupada)", r2.get("ocupada") is True and ordem == ["lenta"], (r2, ordem))
+        ver("situação mostra a tarefa rodando", sit["ocupada"] and any(t["rodando"] for t in sit["tarefas"]), sit)
+        # 6) disjuntor aberto pula o resto
+        sc.TAREFAS[:] = [T("a", 10), T("b", 20), T("c", 30)]
+        def abre(forcar):
+            ordem.append("a"); ps._st["pausado_ate"] = _tm.time() + 300; return {"lidos": 1}
+        sc.TAREFAS[0].executar = abre
+        ordem.clear(); r3 = sc.volta(forcar=True); ps._st["pausado_ate"] = 0.0
+        c = connect(); eb, ec = sc._estado(c, "b"), sc._estado(c, "c"); c.close()
+        ver("disjuntor aberto: as tarefas seguintes são puladas", ordem == ["a"] and "retoma sozinho" in (r3.get("pulada_por") or ""), (ordem, r3))
+        ver("puladas ficam registradas", eb.get("resultado") == "pulada" and ec.get("resultado") == "pulada" and "retoma sozinho" in (ec.get("mensagem") or ""), (eb, ec))
+        # 7) tarefas reais: lista e main.py
+        sc.TAREFAS[:] = []
+        ch = [t.chave for t in sc.tarefas()]
+        ver("tarefas reais em ordem: pedidos primeiro, acervo por último", ch[0] == "pedidos" and ch[-1] == "acervo" and len(ch) == len(set(ch)) >= 15, ch)
+        fonte = _ins.getsource(_main)
+        velhas = [n for n in ("_coleta_pedidos_site_periodica", "_fila_correcao_site_periodica", "_lgpd_periodica", "_sincronizacao_periodica",
+                              "_coleta_uso_periodica", "_coleta_visitas_periodica", "_site_agora_periodica") if n in fonte]
+        ver("main.py: uma rotina só fala com o site", "sincronizacao.rotina()" in fonte and not velhas, velhas)
+        # 8) rotas
+        sc.TAREFAS[:] = [T("x", 10)]
+        auth.criar_usuario("Adm S", "adms@camp.arq.br", "senha-admin-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op S", "ops@camp.arq.br", "senha-operador-123", "operador", forcar_troca=False)
+        def cli(email, senha):
+            x = TestClient(_main.app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": email, "senha": senha}); return x
+        adm, op = cli("adms@camp.arq.br", "senha-admin-12345"), cli("ops@camp.arq.br", "senha-operador-123")
+        g = adm.get("/api/sincronizacao")
+        ver("GET /api/sincronizacao (admin)", g.status_code == 200 and g.json()["tarefas"][0]["chave"] == "x" and "portao" in g.json(), g.text[:200])
+        ver("operador não dispara (403)", op.post("/api/sincronizacao/agora", json={}).status_code == 403)
+        ver("tarefa desconhecida: 400", adm.post("/api/sincronizacao/agora", json={"tarefa": "nao_existe"}).status_code == 400)
+        ordem.clear(); p_ = adm.post("/api/sincronizacao/agora", json={"tarefa": "x"})
+        for _ in range(50):
+            if ordem: break
+            _tm.sleep(0.05)
+        ver("Rodar agora (admin): roda em segundo plano", p_.status_code == 200 and ordem == ["x"], (p_.text[:200], ordem))
+        print("\n".join(res))
     elif modo == "vouchers":
         # CAMP-VOUCHER 29/11/2026 · Vouchers de desconto (contrato 1.41; site FALSO, nenhum e-mail sai): campanha da pesquisa semeada
         # desligada (7%, 180 dias, não acumula), códigos Crockford únicos de 40 bits, hash igual ao do site, limite por pessoa, validade,
@@ -28506,6 +28597,15 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Vouchers: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 52, "Vouchers: todas as verificações rodaram")
+
+print("Sincronização com o site: rotina única (prioridade, sem sobreposição, erro isolado, disjuntor, desligar, diária, rotas)")
+rc, out = rodar("sincronizacao", f"{tmp}/sincronizacao.db")
+if rc != 0: ok(False, f"teste sincronizacao não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Sincronização: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 19, "Sincronização: todas as verificações rodaram")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S)"))
 sys.exit(1 if falhas else 0)
