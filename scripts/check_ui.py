@@ -199,9 +199,9 @@ else:
     teclas = dict(re.findall(r"(\w+):'(.)'", mapa.group(1)))
     ordem = re.findall(r'<button data-v="(\w+)"', menu.group(1))
     # CAMP-PESQUISA 29/11/2026: itens no menu sem tecla própria (as 23 letras livres e os 7 dígitos já estão em uso; F, K e B são reservadas).
-    SEM_TECLA = {"pesquisa", "vouchers"}
+    SEM_TECLA = {"pesquisa", "vouchers", "producoes"}   # CAMP-PRODUCOES: Casas para produções também sem tecla
     _pub = re.search(r'<div class="grp">Público e processos</div>(.*?)<div class="grp[ "]', menu.group(1), re.S)
-    for v, pd in (("pesquisa", "rota.pesquisa"), ("vouchers", "rota.vouchers")):   # Rafael: pesquisa e vouchers à mão no menu lateral, só para quem já vê as telas
+    for v, pd in (("pesquisa", "rota.pesquisa"), ("vouchers", "rota.vouchers"), ("producoes", "rota.producoes")):   # Rafael: pesquisa e vouchers à mão no menu lateral, só para quem já vê as telas
         if not _pub or not re.search(rf'<button data-v="{v}" data-pode="{pd}">', _pub.group(1)):
             errors.append(f"menu: falta '{v}' (data-pode=\"{pd}\") em Público e processos")
     for v in ordem:

@@ -89,6 +89,8 @@ from .doacoes_acervo import router as rotas_doacoes_acervo   # CAMP-DOA-ACERVO 2
 app.include_router(rotas_doacoes_acervo)
 from .patrocinios import router as rotas_patrocinios   # CAMP-PAT-EMPRESA 23/11/2026: patrocínio de empresas pelo site (contrato 1.31)
 app.include_router(rotas_patrocinios)
+from .producoes import router as rotas_producoes   # CAMP-PRODUCOES 02/12/2026: Casas para produções (pedidos e fichas das casas; contrato 1.43)
+app.include_router(rotas_producoes)
 from .financeiro import router as rotas_financeiro   # CAMP-FIN 24/11/2026: Financeiro (receitas para o contador; conta do Mercado Pago pelo site, contrato 1.33)
 app.include_router(rotas_financeiro)
 from .despesas import router as rotas_despesas   # CAMP-FIN 24/11/2026: despesas (saídas do Mercado Pago, OFX, à mão; comprovantes)
@@ -288,6 +290,11 @@ async def _coleta_pedidos_site_periodica() -> None:
             try:                # CAMP-PAT-EMPRESA: propostas de patrocínio (contrato 1.31), no ritmo próprio (patrocinios.coleta_min; nunca levanta)
                 from . import patrocinios
                 await asyncio.to_thread(patrocinios.rodada)
+            except Exception:  # noqa: BLE001
+                pass
+            try:                # CAMP-PRODUCOES: pedidos de Casas para produções (contrato 1.43), no ritmo próprio (producoes.coleta_min; nunca levanta)
+                from . import producoes
+                await asyncio.to_thread(producoes.rodada)
             except Exception:  # noqa: BLE001
                 pass
             try:                # CAMP-FIN: pagamentos da conta do Mercado Pago (contrato 1.33), no ritmo próprio (financeiro.mp_coleta_min; nunca levanta)
