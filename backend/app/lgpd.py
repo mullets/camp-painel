@@ -158,8 +158,10 @@ def apagar_pessoa_local(con, email: str) -> dict:
     n_cf = contas_fixas.anonimizar_por_email(con, em)
     from . import vouchers   # CAMP-VOUCHER 29/11/2026: para quem foi cada código de desconto (o código, a situação e o desconto ficam)
     n_vch = vouchers.anonimizar_por_email(con, em)
+    from . import producoes   # CAMP-PRODUCOES 02/12/2026: pedidos de Casas para produções (tipo, casa e etapa ficam; as fotos guardadas somem)
+    n_prod = producoes.anonimizar_por_email(con, em)
     con.commit()
-    return {"uso_download": uso, "solicitacao": n_ped, "eventos": n_ev, "erro_relatado_por": erros, "inscricao": n_ins, "amigo": n_am, "lista_email": n_emkt, "email_enviado": n_em, "ingresso": n_ing, "ingresso_pessoa": n_ing_p, "cobranca_avulsa": n_cob, "doacao_acervo": n_doa, "patrocinio": n_pat, "conta_fixa": n_cf, "pesquisa_convite": n_pq, "voucher": n_vch}
+    return {"uso_download": uso, "solicitacao": n_ped, "eventos": n_ev, "erro_relatado_por": erros, "inscricao": n_ins, "amigo": n_am, "lista_email": n_emkt, "email_enviado": n_em, "ingresso": n_ing, "ingresso_pessoa": n_ing_p, "cobranca_avulsa": n_cob, "doacao_acervo": n_doa, "patrocinio": n_pat, "conta_fixa": n_cf, "pesquisa_convite": n_pq, "voucher": n_vch, "producao_pedido": n_prod}
 
 
 def chamar_site(con, email: str) -> dict:

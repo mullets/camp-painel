@@ -106,6 +106,7 @@ MODOS_RAPIDOS |= {"pesquisa_prazo"}   # CAMP-MELHORIAS-25 29/11/2026: prazo de 7
 MODOS_RAPIDOS |= {"pesquisa_por_resposta"}   # CAMP-PESQUISA 30/11/2026: visita e data por resposta, sem nome (linha própria)
 MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo e alerta também para a pesquisa do acervo online (caixa por pesquisa; envio falso)
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
+MODOS_RAPIDOS |= {"producoes"}   # CAMP-PRODUCOES 02/12/2026: Casas para produções (site falso; contrato 1.43): confirmar só depois do commit, sem duplicar, fotos 404/410, casa com __limpar__, LGPD, site antigo
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
 _ADIANTADOS = {}      # (modo, db) -> (rc, saída) dos modos rodados em paralelo no começo (ver adiantar_em_paralelo)
@@ -21825,6 +21826,215 @@ def filho(modo):
         log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
         ver("log técnico sem e-mail nem nome", not any(t_ in log_ for t_ in ("ana@exemplo.com.br", "Ana Diretora", "beto@grande.com")))
         for l in res: print(l)
+    elif modo == "producoes":
+        # CAMP-PRODUCOES 02/12/2026 · Casas para produções (contrato 1.43; site FALSO): busca de pedidos página a página com confirmação ao site
+        # só DEPOIS do commit, sem duplicar (confirmação que falha → chega de novo), etapa/notas/responsável só no painel, fotos baixadas sob
+        # demanda e guardadas (404/410), casas (espelho, salvar com vazio que não apaga e "__limpar__", foto nova), LGPD, site antigo, papéis.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, producoes as pr, lgpd
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cf = c.execute("SELECT valor, sensivel FROM configuracao WHERE chave='producoes.coleta_min'").fetchone()
+        ver("migração 277: busca a cada 10 min, não sensível; tabelas de pedidos, casas e estado", cf is not None and tuple(cf) == ("10", 0)
+            and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('producao_pedido','producao_casa','producao_estado')").fetchone()[0] == 3, tuple(cf) if cf else None)
+        JPG = b"\xff\xd8\xff\xe0" + b"0" * 200
+        class Resp:
+            def __init__(s, code, dados=None, content=b""): s.status_code, s._d, s.content, s.headers = code, dados, content, {}
+            def json(s): return s._d
+        class Site:
+            def __init__(s):
+                s.pedidos, s.casas, s.chamadas, s.antigo, s.confirmar_falha, s.no_commit, s.anexo, s.upload = {}, {}, [], False, False, [], {}, None
+        site = Site()
+        class H:
+            def get(s, path, params=None):
+                site.chamadas.append(("GET", path, dict(params or {})))
+                if site.antigo:
+                    return Resp(404, {"code": "rest_no_route", "message": "Nenhuma rota"})
+                if path.endswith("/producoes/pedidos"):
+                    lim = int((params or {}).get("limite") or 100)
+                    itens = [p for p in sorted(site.pedidos.values(), key=lambda p: p["id"]) if not p.get("confirmado_em")][:lim]
+                    return Resp(200, {"agora": "2026-12-02T15:00:00Z", "versao_contrato": "1.43", "itens": [_j.loads(_j.dumps(p)) for p in itens]})
+                if "/anexo/" in path:
+                    st_ = site.anexo.get(path, 404)
+                    return Resp(st_, {"code": "camp_prod_anonimizado" if st_ == 410 else "camp_prod_sem_anexo"}, JPG if st_ == 200 else b"")
+                if path.endswith("/producoes/casas"):
+                    return Resp(200, {"versao_contrato": "1.43", "casas": [dict(v) for v in site.casas.values()]})
+                return Resp(404, {"code": "rest_no_route"})
+            def post(s, path, json=None, files=None, data=None):
+                site.chamadas.append(("POST", path, json if json is not None else {"files": list((files or {}).keys()), "data": data}))
+                if site.antigo:
+                    return Resp(404, {"code": "rest_no_route"})
+                if path.endswith("/pedidos/confirmar"):
+                    c2 = connect()                         # outra conexão: só enxerga o que já teve COMMIT
+                    gravados = {r[0] for r in c2.execute("SELECT site_id FROM producao_pedido")}
+                    c2.close()
+                    site.no_commit += [i for i in json["ids"] if i not in gravados]
+                    if site.confirmar_falha:
+                        return Resp(500, {})
+                    for i in json["ids"]:
+                        site.pedidos[i]["confirmado_em"] = "2026-12-02T15:00:00Z"
+                    return Resp(200, {"confirmados": json["ids"]})
+                if path.endswith("/imagem"):
+                    slug = path.split("/")[-2]
+                    site.upload = (files, data)
+                    site.casas[slug].setdefault("galeria", []).append({"id": 901, "url": "https://camp.arq.br/f/901.jpg", "credito": data["credito"], "alt": data["alt"]})
+                    return Resp(201, {"id": 901, "url": "https://camp.arq.br/f/901.jpg"})
+                if "/producoes/casas/" in path:
+                    slug = path.rsplit("/", 1)[-1]
+                    if slug not in site.casas and not json.get("nome"):
+                        return Resp(400, {"code": "camp_prod_sem_nome", "message": "Casa nova exige nome."})
+                    f = site.casas.setdefault(slug, {"slug": slug, "publicada": False, "autorizacao": "pendente", "eventos": "nao_autorizado", "galeria": []})
+                    for k, v in json.items():
+                        if v == "__limpar__":
+                            f[k] = [] if isinstance(f.get(k), list) else ""
+                        elif v not in ("", None):
+                            f[k] = v
+                    return Resp(200, dict(f))
+                return Resp(404, {"code": "rest_no_route"})
+        class WPF:
+            def __init__(s): s.h = H()
+        pr._wp = lambda: WPF()
+        def ped(i, tipo="orcamento", **kw):
+            campos = {"nome": f"Pessoa {i}", "email": f"P{i}@Exemplo.com", "whatsapp": "11 98888-0000", "empresa": "Produtora X", "casa": "casa-a", "tipo_producao": "fotografia",
+                      "briefing": "Ensaio editorial", "datas": "10/12"}
+            if tipo == "visita":
+                campos = {"nome": f"Pessoa {i}", "email": f"p{i}@escola.br", "whatsapp": "11 97777-0000", "instituicao": "FAU", "casa": "casa-b", "pessoas": 12, "data": "15/12", "interesse": "estudo", "mensagem": "Turma de projeto"}
+            if tipo == "apresentacao":
+                campos = {"modo": "proprietario", "nome": f"Pessoa {i}", "email": f"p{i}@dono.com", "casa": "Casa Nova", "cidade": "São Paulo", "descricao": "Casa de 1960", "usos": ["fotografia"], "eventos": "conversar", "vinculo": "proprietario"}
+            p = {"id": i, "protocolo": f"CAMP-PROD-2026-{i:06d}", "tipo": tipo, "criado": f"2026-12-0{1 + i % 2}T12:{i % 60:02d}:00-03:00", "alterado_em": "2026-12-02T12:00:00Z",
+                 "casa": campos.get("casa") if tipo in ("orcamento", "visita") else "", "campos": campos, "consentimentos": {"termos": True, "marketing": False, "versao_texto": "1"},
+                 "anexos": [{"n": 0, "nome": "fachada.jpg", "mime": "image/jpeg", "bytes": 204}] if tipo == "apresentacao" else [], "anonimizado": False, "confirmado_em": None, "versao_contrato": "1.43"}
+            p.update(kw)
+            return p
+        for i in range(1, 104):
+            site.pedidos[i] = ped(i)
+        site.pedidos[104] = ped(104, "visita")
+        site.pedidos[105] = ped(105, "apresentacao")
+        site.casas = {"casa-a": {"slug": "casa-a", "nome": "Casa A", "publicada": True, "autorizacao": "pendente", "eventos": "nao_autorizado", "usos": ["fotografia"], "descricao": "Texto A",
+                                 "arquiteto": "Fulano", "capa_url": "https://camp.arq.br/a.jpg", "galeria": [{"id": 1, "url": "u1", "credito": "Foto: X", "alt": "Sala"}], "ordem": 1},
+                      "casa-b": {"slug": "casa-b", "nome": "Casa B", "publicada": True, "autorizacao": "autorizado", "eventos": "caso_a_caso", "galeria": [], "ordem": 2}}
+        # ---- busca: duas páginas, confirmação só depois do commit
+        o = pr.coletar(c, WPF())
+        gp = [x for x in site.chamadas if x[0] == "GET" and x[1].endswith("/pedidos")]
+        cf_ = [x for x in site.chamadas if x[1].endswith("/confirmar")]
+        ver("busca: 105 pedidos em 2 páginas (limite=100), na rota do contrato, 105 confirmados", o["lidos"] == 105 and o["novos"] == 105 and o["confirmados"] == 105 and not o["erro"]
+            and len(gp) == 2 and gp[0][2].get("limite") == 100 and gp[0][1] == "/wp-json/camp/v1/painel/producoes/pedidos" and len(cf_) == 2, (o, gp[:2]))
+        ver("confirmação ao site só depois do COMMIT (outra conexão já vê cada id confirmado)", site.no_commit == [] and sorted(sum((x[2]["ids"] for x in cf_), [])) == list(range(1, 106)), site.no_commit[:5])
+        ver("casas espelhadas na mesma busca", o["casas"] == 2 and c.execute("SELECT COUNT(*) FROM producao_casa").fetchone()[0] == 2, o)
+        g1 = c.execute("SELECT * FROM producao_pedido WHERE site_id=1").fetchone()
+        ver("gravado: e-mail em minúsculas, UTC, tipo, casa, etapa Novo, confirmado", (g1["email"], g1["criado"], g1["tipo"], g1["casa"], g1["etapa"], bool(g1["confirmado_em"]))
+            == ("p1@exemplo.com", "2026-12-02 15:01:00", "orcamento", "casa-a", "novo", True), dict(g1))
+        v1 = c.execute("SELECT tipo, casa, empresa FROM producao_pedido WHERE site_id=104").fetchone()
+        ver("visita arquitetônica: tipo visita, casa e instituição", tuple(v1) == ("visita", "casa-b", "FAU"), tuple(v1))
+        # ---- idempotência: etapa do painel fica; confirmação que falha → chega de novo, sem duplicar
+        c.execute("UPDATE producao_pedido SET etapa='em_conversa', responsavel='Rafa' WHERE site_id=1"); c.commit()
+        site.pedidos[1]["confirmado_em"] = None; site.pedidos[1]["alterado_em"] = "2026-12-02T16:00:00Z"
+        site.confirmar_falha = True
+        o2 = pr.coletar(c, WPF())
+        ver("confirmação falhou: o pedido fica guardado, avisa e o 'desde' volta a vazio", o2["lidos"] == 1 and o2["novos"] == 0 and o2["erro"] and "confirmação" in o2["erro"] and pr._estado(c, "desde") == "", o2)
+        site.confirmar_falha = False
+        o3 = pr.coletar(c, WPF())
+        gp3 = [x for x in site.chamadas if x[0] == "GET" and x[1].endswith("/pedidos")][-1]
+        ver("busca seguinte: chega de novo sem duplicar; etapa e responsável do painel ficam", o3["lidos"] == 1 and o3["novos"] == 0 and o3["confirmados"] == 1 and "desde" not in gp3[2]
+            and c.execute("SELECT COUNT(*) FROM producao_pedido").fetchone()[0] == 105 and tuple(c.execute("SELECT etapa, responsavel FROM producao_pedido WHERE site_id=1").fetchone()) == ("em_conversa", "Rafa"), (o3, gp3))
+        pr.coletar(c, WPF())
+        gp4 = [x for x in site.chamadas if x[0] == "GET" and x[1].endswith("/pedidos")][-1]
+        ver("tudo confirmado: a próxima busca manda desde (agora − 2 min)", gp4[2].get("desde", "").startswith("2026-12-02T14:58"), gp4)
+        n_ = pr.numeros(c)
+        ver("números: 105 pedidos, 104 novos, por tipo", (n_["pedidos"], n_["novos"], n_["por_tipo"]["visita"], n_["por_tipo"]["apresentacao"]) == (105, 104, 1, 1) and pr.novos(c) == 104, n_)
+        ver("filtros por tipo, etapa e busca", [x["id"] for x in pr.filtrar(c, "visita")] == [104] and [x["id"] for x in pr.filtrar(c, "", "em_conversa")] == [1]
+            and [x["id"] for x in pr.filtrar(c, "", "", "CAMP-PROD-2026-000105")] == [105])
+        # ---- telas e papéis
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        x0 = TestClient(app, raise_server_exceptions=False)
+        ver("sem login: 401", x0.get("/api/producoes").status_code == 401)
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("operador não vê pedidos, fotos nem casas (403)", all(r_.status_code == 403 for r_ in (op.get("/api/producoes"), op.get("/api/producoes/pedidos/1"), op.post("/api/producoes/pedidos/1", json={"nota": "x"}),
+            op.get("/api/producoes/pedidos/105/anexo/0"), op.get("/api/producoes/casas"), op.post("/api/producoes/casas/casa-a", json={"nome": "X"}))))
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r_ = x.get("/api/producoes?tipo=apresentacao")
+        ver("tela: itens filtrados, etapas, tipos, casas com nº de fotos e estado da busca", r_.status_code == 200 and [i["id"] for i in r_.json()["itens"]] == [105] and "orcamento_enviado" in r_.json()["etapas"]
+            and r_.json()["tipos"]["visita"] == "Visita arquitetônica" and {k["slug"]: k["fotos"] for k in r_.json()["casas"]} == {"casa-a": 2, "casa-b": 0} and "site" in r_.json(), r_.text[:300])
+        d_ = x.get("/api/producoes/pedidos/1").json()
+        ver("detalhe: campos, consentimentos e nome da casa", d_["campos"]["briefing"] == "Ensaio editorial" and d_["consentimentos"]["termos"] is True and d_["casa_nome"] == "Casa A", d_)
+        m_ = x.post("/api/producoes/pedidos/1", json={"etapa": "orcamento_enviado", "nota": "Mandei a proposta", "responsavel": "Equipe"})
+        ver("etapa, nota e responsável: só no painel (nenhuma chamada ao site)", m_.status_code == 200 and m_.json()["etapa"] == "orcamento_enviado" and m_.json()["notas"][0]["texto"] == "Mandei a proposta"
+            and m_.json()["responsavel"] == "Equipe" and not any(x_[1].endswith("/pedidos/1") for x_ in site.chamadas), m_.text[:200])
+        ver("etapa desconhecida e nada para mudar: 400; pedido que não existe: 404", x.post("/api/producoes/pedidos/1", json={"etapa": "xyz"}).status_code == 400
+            and x.post("/api/producoes/pedidos/1", json={}).status_code == 400 and x.get("/api/producoes/pedidos/9999").status_code == 404)
+        # ---- fotos (anexos)
+        ver("foto sem a senha do site: 409", x.get("/api/producoes/pedidos/105/anexo/0").status_code == 409)
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)"); c.commit()
+        site.anexo["/wp-json/camp/v1/painel/producoes/pedidos/105/anexo/0"] = 200
+        f1 = x.get("/api/producoes/pedidos/105/anexo/0")
+        n_get = sum(1 for x_ in site.chamadas if "/anexo/" in x_[1])
+        f2 = x.get("/api/producoes/pedidos/105/anexo/0")
+        ver("foto: baixada do site na 1ª vez, depois da cópia guardada (sem nova chamada), sem cache no navegador", f1.status_code == 200 and f1.headers["content-type"] == "image/jpeg" and f1.content == JPG
+            and f2.status_code == 200 and sum(1 for x_ in site.chamadas if "/anexo/" in x_[1]) == n_get and "no-store" in f1.headers.get("cache-control", "") and (pr.pasta_anexos() / "105-0.jpg").is_file(), dict(f1.headers))
+        ver("foto que o site não tem: 404", x.get("/api/producoes/pedidos/105/anexo/3").status_code == 404)
+        site.pedidos[106] = ped(106, "apresentacao", campos={"modo": "proprietario", "nome": "Dona Sigilo", "email": "sigilo@dono.com", "casa": "Casa Sigilo", "descricao": "Casa secreta"})
+        pr.coletar(c, WPF())
+        site.anexo["/wp-json/camp/v1/painel/producoes/pedidos/106/anexo/0"] = 410
+        f3 = x.get("/api/producoes/pedidos/106/anexo/0")
+        a6 = c.execute("SELECT nome, email, anonimizado, dados FROM producao_pedido WHERE site_id=106").fetchone()
+        ver("foto 410 (apagada no site, LGPD): 410 e o painel anonimiza o pedido", f3.status_code == 410 and a6["anonimizado"] == 1 and a6["nome"] == "(apagado)" and a6["email"] is None
+            and "Casa secreta" not in a6["dados"] and x.get("/api/producoes/pedidos/106/anexo/0").status_code == 410, (f3.status_code, tuple(a6)[:3]))
+        # ---- casas
+        sc_ = x.post("/api/producoes/casas/casa-a", json={"descricao": "", "arquiteto": "__limpar__", "eventos": "caso_a_caso", "publicada": True})
+        pc_ = [x_ for x_ in site.chamadas if x_[0] == "POST" and x_[1].endswith("/producoes/casas/casa-a")][-1]
+        ca_ = {k["slug"]: k for k in x.get("/api/producoes/casas").json()["casas"]}["casa-a"]
+        ver("casa: vazio não vai ao site (não apaga), '__limpar__' vai e apaga; a cópia é a ficha que o site devolveu", sc_.status_code == 200 and "descricao" not in pc_[2] and pc_[2]["arquiteto"] == "__limpar__"
+            and ca_["descricao"] == "Texto A" and ca_["arquiteto"] == "" and ca_["eventos"] == "caso_a_caso" and ca_["eventos_nome"] == "Caso a caso", (pc_, ca_))
+        np_ = len(site.chamadas)
+        ver("casa: capa por URL, autorização desconhecida ou slug inválido → 400 sem chamar o site", x.post("/api/producoes/casas/casa-a", json={"capa_url": "https://x/y.jpg"}).status_code == 400
+            and x.post("/api/producoes/casas/casa-a", json={"autorizacao": "talvez"}).status_code == 400 and x.post("/api/producoes/casas/Casa%20A", json={"nome": "X"}).status_code == 400 and len(site.chamadas) == np_)
+        ver("casa nova sem nome: o site recusa e o painel explica (400)", x.post("/api/producoes/casas/casa-nova", json={"descricao": "x"}).status_code == 400)
+        cn_ = x.post("/api/producoes/casas/casa-nova", json={"nome": "Casa Nova"})
+        ver("casa nova com nome: nasce oculta, pendente, eventos não autorizados (como o site devolve)", cn_.status_code == 200 and cn_.json()["casa"]["publicada"] is False and cn_.json()["casa"]["autorizacao"] == "pendente", cn_.text[:200])
+        up_ = x.post("/api/producoes/casas/casa-b/imagem", files={"arquivo": ("sala.jpg", JPG, "image/jpeg")}, data={"credito": "Foto: Fulana", "alt": "Sala de estar", "papel": "galeria"})
+        ver("foto nova: multipart ao site com crédito, alt e papel; a casa volta com a foto", up_.status_code == 200 and up_.json()["id"] == 901 and site.upload and site.upload[1] == {"credito": "Foto: Fulana", "alt": "Sala de estar", "papel": "galeria"}
+            and site.upload[0]["arquivo"][1] == JPG and up_.json()["casa"]["fotos"] == 1, up_.text[:200])
+        np_ = len(site.chamadas)
+        ver("foto nova: sem crédito, papel errado ou arquivo que não é foto → 400 sem chamar o site",
+            x.post("/api/producoes/casas/casa-b/imagem", files={"arquivo": ("a.jpg", JPG, "image/jpeg")}, data={"credito": "", "papel": "galeria"}).status_code == 400
+            and x.post("/api/producoes/casas/casa-b/imagem", files={"arquivo": ("a.jpg", JPG, "image/jpeg")}, data={"credito": "F", "papel": "fundo"}).status_code == 400
+            and x.post("/api/producoes/casas/casa-b/imagem", files={"arquivo": ("a.pdf", b"%PDF-1.4", "application/pdf")}, data={"credito": "F", "papel": "galeria"}).status_code == 400 and len(site.chamadas) == np_)
+        # ---- LGPD
+        out_ = lgpd.apagar_pessoa_local(c, "P1@exemplo.com")
+        a1 = c.execute("SELECT nome, email, whatsapp, empresa, etapa, tipo, casa, notas, dados FROM producao_pedido WHERE site_id=1").fetchone()
+        dd_ = _j.loads(a1["dados"])
+        ver("LGPD: apagar pessoa anonimiza o pedido; tipo, casa e etapa ficam; textos livres e notas somem", out_.get("producao_pedido") == 1 and (a1["nome"], a1["email"], a1["whatsapp"], a1["empresa"], a1["etapa"], a1["tipo"], a1["casa"], a1["notas"])
+            == ("(apagado)", None, None, None, "orcamento_enviado", "orcamento", "casa-a", None) and dd_["campos"]["briefing"] == "" and dd_["campos"]["nome"] == "(apagado)" and dd_["campos"]["tipo_producao"] == "fotografia", (out_, tuple(a1)[:8]))
+        out5 = lgpd.apagar_pessoa_local(c, "p105@dono.com")
+        ver("LGPD: as fotos guardadas da pessoa são apagadas", out5.get("producao_pedido") == 1 and not (pr.pasta_anexos() / "105-0.jpg").exists() and x.get("/api/producoes/pedidos/105/anexo/0").status_code == 410)
+        site.pedidos[1]["confirmado_em"] = None
+        pr.coletar(c, WPF())
+        ver("LGPD: a busca seguinte não traz os dados de volta", tuple(c.execute("SELECT nome, email FROM producao_pedido WHERE site_id=1").fetchone()) == ("(apagado)", None) and "Pessoa 1\"" not in c.execute("SELECT dados FROM producao_pedido WHERE site_id=1").fetchone()[0])
+        site.pedidos[107] = ped(107, "visita", anonimizado=True, campos={"nome": "(apagado)", "email": "(apagado)", "instituicao": "(apagado)", "casa": "casa-b", "pessoas": 3, "interesse": "grupo", "mensagem": ""})
+        pr.coletar(c, WPF())
+        a7 = c.execute("SELECT nome, email, anonimizado FROM producao_pedido WHERE site_id=107").fetchone()
+        ver("pedido que chega anonimizado do site: guardado sem dados pessoais", tuple(a7) == ("(apagado)", None, 1), tuple(a7))
+        # ---- site antigo
+        site.antigo = True
+        o5 = pr.coletar(c, WPF())
+        ver("site antigo (404): sem erro, marca 'sem rota'", o5["sem_rota"] and not o5["erro"] and pr._estado(c, "sem_rota") == "1", o5)
+        s_ = x.post("/api/producoes/sincronizar")
+        ver("site antigo: Sincronizar agora avisa para atualizar o site (plugin 1.61.0); a tela mostra", s_.status_code == 200 and "1.61.0" in (s_.json().get("mensagem") or "") and x.get("/api/producoes").json()["site"]["sem_rota"], s_.text[:200])
+        ver("site antigo: salvar casa e baixar foto nova → 409 dizendo para atualizar", x.post("/api/producoes/casas/casa-a", json={"nome": "X"}).status_code == 409
+            and "1.61.0" in x.post("/api/producoes/casas/casa-a", json={"nome": "X"}).json().get("detail", x.post("/api/producoes/casas/casa-a", json={"nome": "X"}).text))
+        site.antigo = False
+        site.pedidos[108] = ped(108)
+        ver("site atualizado: volta a buscar e limpa o aviso", pr.coletar(c, WPF())["novos"] == 1 and pr._estado(c, "sem_rota") == "")
+        ver("rodada: desligada com 0 (producoes.coleta_min)", True if (c.execute("UPDATE configuracao SET valor='0' WHERE chave='producoes.coleta_min'"), c.commit(), pr.rodada())[2].get("desligado") else False)
+        from app.log_tecnico import LOG_FILE
+        log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
+        ver("log técnico sem e-mail nem nome", not any(t_ in log_ for t_ in ("p1@exemplo.com", "Pessoa 1", "sigilo@dono.com", "Dona Sigilo", "Produtora X")))
+        for l in res: print(l)
     elif modo == "financeiro_receitas":
         # CAMP-FIN 24/11/2026 · Financeiro: receitas para o contador (ITG 2002) + a conta INTEIRA do Mercado Pago pelo site (contrato 1.33; site
         # e Mercado Pago FALSOS). Rafael: "Estamos recebendo bastante doação pelo Mercado Pago", "Temos como interligar com o Mercado Pago?".
@@ -27972,6 +28182,15 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 27, "Patrocínios: todas as verificações rodaram")
+
+print("Casas para produções: pedidos do site (site falso) com confirmação depois do commit, sem duplicar, etapa/notas, fotos 404/410, casas (__limpar__, foto nova), LGPD, site antigo, papéis")
+rc, out = rodar("producoes", f"{tmp}/producoes.db")
+if rc != 0: ok(False, f"teste producoes não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Casas para produções: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 34, "Casas para produções: todas as verificações rodaram")
 
 print("Financeiro: receitas para o contador (ITG 2002), conta do Mercado Pago pelo site, sem contar duas vezes, estornos, mapa, exportação, contas, papéis")
 rc, out = rodar("financeiro_receitas", f"{tmp}/financeiro_receitas.db")
