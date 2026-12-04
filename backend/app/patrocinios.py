@@ -418,7 +418,8 @@ def arquivo(sid: int, tipo: str, u: dict = Depends(auth.exige("admin"))):
 # Quando todos assinam: etapa "Contrato assinado" (POST de sempre). PDF assinado: o painel só repassa da Autentique (não guarda).
 RE_LINK = re.compile(r"^https?://[^\s/]+\.[^\s]+$", re.I)
 SIT_AUT = {"criado": "Criado na Autentique (o e-mail ainda não saiu)", "pendente": "Aguardando assinaturas", "assinado": "Assinado por todos",
-           "recusado": "Recusado na Autentique"}
+           "recusado": "Recusado na Autentique", "substituido": "Trocado por outro documento"}
+RE_DOC_AUT = re.compile(r"^[A-Za-z0-9_-]{20,80}$")   # CAMP-PAT-VINCULAR: id do documento na Autentique (hex de ~49 caracteres)
 ETAPAS_ANTES_ASSINADO = ("recebida", "em_conversa", "aguardando_pagamento", "contrato_enviado")   # passam a contrato_assinado
 MSG_SITE_SEM_ENVIO = "O site ainda não manda o contrato do patrocínio: avise quem cuida do site (plugin da CAMP 1.41.0 ou mais novo). Nada foi enviado."
 
@@ -691,6 +692,84 @@ def conferir_assinatura(sid: int, u: dict = Depends(auth.exige("admin"))) -> dic
             con.execute("UPDATE patrocinio_autentique SET erro=?, conferido_em=datetime('now') WHERE id=?", (str(e)[:300], v["id"]))
             con.commit()
             raise HTTPException(502, str(e)) from e
+        res["patrocinio"] = _detalhe(_um(con, sid), con)
+        return res
+    finally:
+        con.close()
+
+
+class VinculoAutentique(BaseModel):
+    documento: str = ""
+
+
+def _id_doc_autentique(txt: str) -> str:
+    """Aceita o id puro ou o endereço do documento (painel.autentique.com.br/documentos/<id>, com ou sem barra/parâmetros)."""
+    t = (txt or "").strip()
+    if "/" in t:
+        t = re.sub(r"[?#].*$", "", t).rstrip("/").rsplit("/", 1)[-1]
+    return t if RE_DOC_AUT.match(t) else ""
+
+
+@router.post("/{sid}/vincular-autentique")
+def vincular_autentique(sid: int, b: VinculoAutentique, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """CAMP-PAT-VINCULAR: troca o contrato da proposta por um documento que JÁ EXISTE na Autentique (ex.: assinado fora do painel).
+    Não cria nem cancela nada na Autentique e não manda e-mail à empresa: grava o vínculo, marca os documentos anteriores ainda
+    esperando assinatura como "Trocado por outro documento", deixa uma nota no site e confere na hora (todos assinaram → Contrato assinado)."""
+    did = _id_doc_autentique(b.documento)
+    if not did:
+        raise HTTPException(400, "Cole o endereço do documento na Autentique (painel.autentique.com.br/documentos/…) ou o código dele.")
+    con = connect()
+    try:
+        r = _um(con, sid)
+        if not aut.ativo(con):
+            raise HTTPException(409, "A assinatura eletrônica (Autentique) está desligada ou sem o token (Doações de acervo → Assinatura eletrônica).")
+        if not _tem_site(con):
+            raise HTTPException(409, "Falta a senha do site (Application Password) em Configurações")
+        try:
+            sigs, _url = aut.consultar_doc(aut.token(con), did)
+        except aut.ErroAutentique as e:
+            raise HTTPException(404 if "não existe" in str(e) else 502, f"{e} Nada foi trocado.") from e
+        if not sigs:
+            raise HTTPException(409, "Este documento da Autentique não tem ninguém para assinar. Nada foi trocado.")
+        ator = (u or {}).get("email") or "painel"
+        camp = (aut.assinante_camp(con) or "").lower()
+        empresa = next((s_ for s_ in sigs if s_["link"] and (not camp or s_["email"] != camp)), None)
+        link = empresa["link"] if empresa and RE_LINK.match(empresa["link"]) else f"https://painel.autentique.com.br/documentos/{did}"
+        assin = [{"public_id": s_["public_id"], "papel": "camp" if camp and s_["email"] == camp else "empresa"} for s_ in sigs]
+        ja = con.execute("SELECT id FROM patrocinio_autentique WHERE site_id=? AND documento_id=? AND situacao<>'substituido' ORDER BY id DESC LIMIT 1",
+                         (int(sid), did)).fetchone()
+        trocados = con.execute("UPDATE patrocinio_autentique SET situacao='substituido' WHERE site_id=? AND situacao IN ('criado','pendente') AND documento_id<>?",
+                               (int(sid), did)).rowcount
+        if ja:
+            linha = ja["id"]
+        else:
+            linha = con.execute("INSERT INTO patrocinio_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao, criado_por) VALUES (?,?,?,?,?, 'pendente', ?)",
+                                (int(sid), did, link, "vinculado", json.dumps(assin, ensure_ascii=False), ator)).lastrowid
+        con.commit()
+        registrar(logging.INFO, "autentique_vincular", "Contrato do patrocínio trocado por documento existente na Autentique", site_id=int(sid), substituidos=trocados)
+        wp = _wp()
+        nota_ok = True
+        if not ja:
+            try:
+                rn = wp.h.post(f"{ROTA}/{int(sid)}", json={"nota": f"Contrato trocado pelo documento {did} da Autentique (vinculado no painel).",
+                                                          "autor_painel": _txt((u or {}).get("nome") or ator, 60)})
+                nota_ok = rn.status_code < 400
+                if nota_ok and isinstance(_json(rn).get("registro"), dict):
+                    _gravar(con, _json(rn)["registro"])
+                    con.commit()
+            except Exception:  # noqa: BLE001
+                nota_ok = False
+        v = con.execute("SELECT * FROM patrocinio_autentique WHERE id=?", (linha,)).fetchone()
+        try:
+            res = _conferir_um(con, v, wp) if v["situacao"] != "assinado" else {"situacao": "assinado", "mensagem": "Já estava assinado por todos."}
+        except aut.ErroAutentique as e:
+            con.execute("UPDATE patrocinio_autentique SET erro=?, conferido_em=datetime('now') WHERE id=?", (str(e)[:300], linha))
+            con.commit()
+            res = {"situacao": "pendente", "mensagem": str(e)}
+        except Exception:  # noqa: BLE001
+            res = {"situacao": "pendente", "mensagem": "Não consegui conferir as assinaturas agora: use Conferir assinatura daqui a pouco."}
+        res["mensagem"] = "Contrato trocado pelo documento da Autentique (nenhum e-mail foi enviado). " + res["mensagem"] + (
+            "" if nota_ok else " A nota no site não foi gravada agora.")
         res["patrocinio"] = _detalhe(_um(con, sid), con)
         return res
     finally:

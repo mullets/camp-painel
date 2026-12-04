@@ -46,6 +46,7 @@ MODOS_RAPIDOS |= {"fila_nome_fundo"}   # 19/11/2026: nome do arquiteto (fundo) a
 MODOS_RAPIDOS |= {"emkt_sender"}   # 18/11/2026 CAMP-SENDER: quem aceita e-mails da CAMP (lista do site, situação no Sender, filtros; contrato 1.15; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_autentique"}   # CAMP-PAT-AUTENTIQUE 23/11/2026: contrato do patrocínio pela Autentique (site e Autentique falsos; contrato 1.32)
 MODOS_RAPIDOS |= {"patrocinios_envio_falha"}
+MODOS_RAPIDOS |= {"patrocinios_vincular_autentique"}   # CAMP-PAT-VINCULAR 04/12/2026: troca o contrato por um documento que já existe na Autentique, sem e-mail
 MODOS_RAPIDOS |= {"patrocinios_reenvio_portao"}   # CAMP-PAT-REENVIO 04/12/2026: erro do plugin não pausa o site; reenviar com o documento da Autentique; recusa do MP com o motivo   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
 MODOS_RAPIDOS |= {"rouanet_projeto"}   # CAMP-ROUANET 24/11/2026: orçamento do projeto PRONAC 2613864, item e nota fiscal nas despesas, notas da CAMP para o projeto, DRE sem contar duas vezes, prestação de contas (linha própria)
 MODOS_RAPIDOS |= {"financeiro_contas_fixas"}   # CAMP-FIN 24/11/2026: aluguel, pessoal e contas fixas (categorias, DRE, casar com o Mercado Pago, situação do mês, projeção, privacidade, LGPD; linha própria)
@@ -24224,6 +24225,75 @@ def filho(modo):
         r4 = x.post("/api/patrocinios/903/enviar-contrato", json={"contrato_link": "https://assina.ae/outro", "pagamento": True})
         ver("MP fora (502 camp_mp_falhou com o motivo): a tela mostra o motivo", r4.status_code == 502 and "HTTP 503" in r4.json().get("erro", ""), r4.text[:200])
         for l in res: print(l)
+    elif modo == "patrocinios_vincular_autentique":
+        # CAMP-PAT-VINCULAR 04/12/2026 (site e Autentique FALSOS). Rafael: "preciso trocar o contrato.. é esse o correto e ambos ja assinaram
+        # https://painel.autentique.com.br/documentos/<id>". O painel só criava documento a partir do PDF. Prova: vincular pelo endereço grava o
+        # documento, marca o anterior (pendente) como trocado, NÃO chama enviar-contrato (nenhum e-mail), deixa a nota no site e, com todos
+        # assinados, passa a Contrato assinado; código inválido → 400; documento inexistente → 404; vincular de novo não duplica.
+        init_db(); _aplicar_migracoes_real()
+        import json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, patrocinios as pt, autentique as au
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d, s.content, s.headers = code, dados, b"", {}
+            def json(s): return s._d
+        REG = {"id": 904, "protocolo": "CAMP-2026-118192", "recebida_em": "2026-12-01T12:00:00+00:00", "cota": "parceiro", "valor_anual": 12000, "modalidade": "mensal",
+               "nome_marca": "Exemplo", "razao_social": "Exemplo Ltda", "nome": "Ana Diretora", "email": "ana@exemplo.com", "etapa": "recebida",
+               "pagamentos": [], "meses_pagos": 0, "valor_pago": 0, "notas": [], "historico": [], "alterado_em": "2026-12-01T12:00:00+00:00"}
+        pt._gravar(c, REG)
+        for k, v in (("autentique.token", "tok-teste-1234567890abcdefghij"), ("autentique.ligado", "1"), ("wp.app_password", "xxxx")):
+            c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,?,0)", (k, v, k))
+        c.execute("INSERT INTO patrocinio_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao, criado_por) VALUES (904,'docvelho','https://assina.ae/velho','abc',?, 'pendente','adm')",
+                  (_j.dumps([{"public_id": "p1", "papel": "empresa", "assinado_em": "2026-12-04 15:30:00"}, {"public_id": "p2", "papel": "camp"}]),))
+        c.commit()
+        DID = "4a2552a70a2a196c55b25864b85c54a54a3ea3f3a88c66068"
+        criados, consultas = [], []
+        au.criar_documento = lambda *a, **k: criados.append(a) or {"id": "novo", "link": "https://assina.ae/novo", "assinantes": []}
+        def consultar_doc(tk, did):
+            consultas.append(did)
+            if did != DID:
+                raise au.ErroAutentique("O documento não existe mais na Autentique (foi apagado lá?).")
+            return ([{"public_id": "q1", "nome": "Ana", "email": "ana@exemplo.com", "acao": "SIGN", "link": "https://assina.ae/novoDoc", "assinado_em": "2026-12-04 18:00:00", "recusado_em": ""},
+                     {"public_id": "q2", "nome": "CAMP", "email": "rafa@camp.arq.br", "acao": "SIGN", "link": "", "assinado_em": "2026-12-04 19:10:00", "recusado_em": ""}], "")
+        au.consultar_doc = consultar_doc
+        au.consultar = lambda tk, did: consultar_doc(tk, did)[0]
+        posts = []
+        class H:
+            def get(s, path, params=None, **kw): return Resp(200, {"itens": []})
+            def post(s, path, json=None, **kw):
+                posts.append((path, dict(json or {})))
+                et = (json or {}).get("etapa") or "recebida"
+                return Resp(200, {"ok": True, "registro": dict(REG, etapa=et)})
+        class WPF:
+            h = H()
+        pt._wp = lambda: WPF()
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r0 = x.post("/api/patrocinios/904/vincular-autentique", json={"documento": "isto não é um documento"})
+        ver("código inválido: 400 e nada muda", r0.status_code == 400 and not posts and c.execute("SELECT COUNT(*) FROM patrocinio_autentique WHERE site_id=904").fetchone()[0] == 1, (r0.status_code, r0.text[:200]))
+        r9 = x.post("/api/patrocinios/904/vincular-autentique", json={"documento": "https://painel.autentique.com.br/documentos/" + "f" * 49})
+        ver("documento que não existe na Autentique: 404, nada trocado", r9.status_code == 404 and "Nada foi trocado" in r9.text and not posts
+            and c.execute("SELECT situacao FROM patrocinio_autentique WHERE documento_id='docvelho'").fetchone()[0] == "pendente", (r9.status_code, r9.text[:200]))
+        r1 = x.post("/api/patrocinios/904/vincular-autentique", json={"documento": "https://painel.autentique.com.br/documentos/" + DID + "/"})
+        linhas = c.execute("SELECT documento_id, situacao, link FROM patrocinio_autentique WHERE site_id=904 ORDER BY id").fetchall()
+        ver("vincular pelo endereço: 200, o documento novo fica assinado por todos", r1.status_code == 200 and r1.json().get("situacao") == "assinado"
+            and [tuple(l) for l in linhas][-1][:2] == (DID, "assinado"), (r1.status_code, r1.text[:300], [tuple(l) for l in linhas]))
+        ver("o documento anterior fica Trocado por outro documento", tuple(linhas[0])[:2] == ("docvelho", "substituido"), [tuple(l) for l in linhas])
+        ver("nenhum e-mail: enviar-contrato nunca é chamado e nada é criado na Autentique", not any("enviar-contrato" in p_ for p_, _ in posts) and not criados, posts)
+        ver("nota no site: 'Contrato trocado pelo documento … (vinculado no painel)'", any(DID in (b_.get("nota") or "") and "vinculado no painel" in (b_.get("nota") or "") for _, b_ in posts), posts)
+        ver("etapa no site: Contrato assinado", any(b_.get("etapa") == "contrato_assinado" for _, b_ in posts)
+            and c.execute("SELECT etapa FROM patrocinio WHERE site_id=904").fetchone()[0] == "contrato_assinado", posts)
+        ver("a mensagem diz que nenhum e-mail foi enviado", "nenhum e-mail" in r1.json().get("mensagem", ""), r1.text[:300])
+        ver("o detalhe mostra a situação do documento novo", (r1.json().get("patrocinio") or {}).get("autentique", {}).get("situacao") == "assinado", r1.text[:300])
+        n = len(posts)
+        r2 = x.post("/api/patrocinios/904/vincular-autentique", json={"documento": DID})
+        ver("vincular de novo o mesmo documento: não duplica nem manda outra nota", r2.status_code == 200
+            and c.execute("SELECT COUNT(*) FROM patrocinio_autentique WHERE site_id=904 AND documento_id=?", (DID,)).fetchone()[0] == 1 and len(posts) == n, (r2.status_code, r2.text[:200], posts[n:]))
+        for l in res: print(l)
     elif modo == "doacoes_pedem_acao":
         # CAMP-DOA-LISTA 21/11/2026 (site e Autentique FALSOS). Rafael: "ele sumiu da lista de doações" (depois de assinar o contrato). Com a
         # cobrança junto do contrato, a doação chega a "paga" antes (ou perto) da assinatura; "paga" não contava no "Pedem ação" e sumia, com o
@@ -28638,6 +28708,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · envio do contrato: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Patrocínios · envio do contrato: todas as verificações rodaram")
+print("Patrocínio de empresas · usar documento já existente na Autentique: troca o contrato sem e-mail, anterior trocado, nota e Contrato assinado")
+rc, out = rodar("patrocinios_vincular_autentique", f"{tmp}/patrocinios_vincular_autentique.db")
+if rc != 0: ok(False, f"teste patrocinios_vincular_autentique não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · vincular Autentique: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 10, "Patrocínios · vincular Autentique: todas as verificações rodaram")
 print("Patrocínio de empresas · erro do plugin não pausa o site; reenviar o e-mail com o documento da Autentique; recusa do Mercado Pago com o motivo")
 rc, out = rodar("patrocinios_reenvio_portao", f"{tmp}/patrocinios_reenvio_portao.db")
 if rc != 0: ok(False, f"teste patrocinios_reenvio_portao não rodou -> {out[-1500:]}")
