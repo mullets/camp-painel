@@ -4,7 +4,7 @@ Este é o ponto de entrada de TODOS os contratos entre os sistemas CAMP. Cada re
 Regra de ouro: **mudou um campo, subiu a versão do contrato e atualizou os exemplos no mesmo commit.** Campo novo é sempre OPCIONAL
 (a versão antiga do outro lado precisa continuar funcionando). Detalhes que ainda não foram promovidos para cá continuam nos documentos citados.
 
-Versão deste documento: **1.44 (04/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
+Versão deste documento: **1.45 (04/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
 Board oficial para tickets transversais: **"Camp todos sistemas"** (Trello). Os boards "CAMP Vision 2", "CAMP Estações" e "CAMP Acervos — Painel" são históricos.
 
 ## 1. Mapa dos sistemas
@@ -386,6 +386,10 @@ Autenticação: Application Password do WordPress (painel → site). Rotas do si
   - `POST /painel/patrocinios/{id}` (`acao: novo_link`) e `POST /painel/patrocinios/{id}/enviar-contrato` (com `pagamento`): o Mercado Pago recusou (4xx) → **422 `camp_mp_recusou`**, com o motivo do MP na `message` (status, message, error, cause; e-mail mascarado; nunca chave). MP fora ou sem resposta → 502 `camp_mp_falhou`, agora também com o motivo (`(HTTP nnn: …)`). Site antigo: só 502 `camp_mp_falhou`, sem motivo (o painel mostra a frase genérica).
   - A tentativa que falha fica no histórico da proposta ("tentativa de envio do contrato falhou: …"). A chave de idempotência da assinatura passa a ser por corpo (`camp-pat-<id>-<hash>`), para "Gerar novo link" abrir de fato outra assinatura.
   - Lado do painel: 5xx com corpo JSON cujo `code` começa com `camp_` é erro do plugin (MP/Sender), não site fora: não abre o disjuntor do portão. "Reenviar e-mail de assinatura" (`enviar-contrato` com `reenviar_autentique: true`, campo novo do painel) manda o link do documento que já está na Autentique, sem criar outro.
+- **NOVO 1.45** (Patrocínio: link de pagamento por e-mail depois da assinatura, 04/12/2026; Rafael: "gerou o link, envia sozinho por email? o correto é quando assina o contrato ja disparar sozinho ne?"; site plugin 1.61.8, PR #279 do camp-wordpress; painel `app/patrocinios.py`, migração 278). OPCIONAL dos dois lados.
+  - `POST /painel/patrocinios/{id}`: `enviar_email: true` junto de `acao: "novo_link"` manda o link aberto à empresa por e-mail; ação nova `acao: "enviar_link"` manda o link que já existe (sem ele, o site abre um). E-mail TR42 `patrocinio_pagamento` (sem ID no Sender: e-mail simples), registrado no histórico. Com e-mail pedido, a resposta traz `email_enviado` (bool) e `via` (`sender`|`simples`|`""`); e-mail que não sai não desfaz o link (ok + `email_enviado: false`). Master (`camp_pat_consulta`) e pago (`camp_pat_pago`): 409. Sem `enviar_email`, a resposta é a de antes.
+  - Site antigo: `enviar_link` → 400 `camp_valor`; `novo_link` com `enviar_email` → resposta sem `email_enviado`. O painel mostra "O site ainda não manda o link de pagamento por e-mail…" e não tenta de novo.
+  - Lado do painel: quando a conferência da Autentique vê todos assinados, a proposta entra na fila `patrocinio_link_email` (configuração `patrocinios.link_apos_assinatura`, padrão 1; as já assinadas antes não entram) e o link vai por e-mail (na hora, se a conferência foi pela tela; senão na próxima busca), até 3 tentativas. Botão "Enviar link de pagamento por e-mail".
 
 ## 7. Versionamento e exemplos
 
