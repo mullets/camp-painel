@@ -33,6 +33,8 @@ from .log_tecnico import registrar
 router = APIRouter(prefix="/api/patrocinios", tags=["patrocinios"])
 
 ROTA = "/wp-json/camp/v1/painel/patrocinios"
+TIMEOUT_CONTRATO = 150.0   # CAMP-PAT-ENVIO: link do Mercado Pago + e-mail na mesma chamada
+TIMEOUT_CONFIRMAR = 30.0
 REMOVIDO = "(removido)"
 MSG_SITE_ANTIGO = "O site ainda não tem as cotas de patrocínio: avise quem cuida do site (plugin da CAMP 1.40.0 ou mais novo)."
 ETAPAS = {
@@ -480,6 +482,61 @@ def _aut_info(con, sid: int) -> dict | None:
             "assinado_em": v["assinado_em"] or "", "criado_em": v["criado_em"], "conferido_em": v["conferido_em"] or "", "erro": v["erro"] or ""}
 
 
+def _sem_portao(wp):
+    """Cliente direto (sem o portão) para UMA leitura de confirmação: o tempo esgotado do envio abre o disjuntor, e a confirmação não
+    pode esperar 2–30 min por ele. Nos testes (cliente falso) devolve o próprio cliente."""
+    from .portao_site import TransporteSite
+    h = wp.h
+    if isinstance(getattr(h, "_transport", None), TransporteSite):
+        import httpx
+        return httpx.Client(base_url=h.base_url, headers=h.headers, timeout=TIMEOUT_CONFIRMAR, follow_redirects=True)
+    return None
+
+
+def _envio_confirmado(wp, sid: int, link: str, inicio: datetime) -> dict | None:
+    """Relê a proposta no site depois de um envio sem resposta: devolve o registro se o contrato com ESTE link foi enviado depois de `inicio`."""
+    params = {"desde": (inicio - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    direto = _sem_portao(wp)
+    try:
+        r = (direto or wp.h).get(ROTA, params=params)
+    finally:
+        if direto is not None:
+            direto.close()
+    if r.status_code >= 400:
+        return None
+    for x in _json(r).get("itens") or []:
+        if not isinstance(x, dict) or int(x.get("id") or 0) != int(sid):
+            continue
+        quando = _utc(x.get("contrato_enviado_em"))
+        if str(x.get("contrato_link") or "") == link and quando and quando >= (inicio - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S"):
+            return x
+    return None
+
+
+def _falha_no_envio(con, wp, sid: int, link: str, inicio: datetime, e: Exception, doc_aut, b) -> None:
+    """Exceção na chamada enviar-contrato. Só volta (sem levantar) se o site confirmou o envio; senão levanta com a causa real:
+    pausado (nada enviado), sem conexão (nada enviado) ou tempo esgotado/conexão cortada (pode ter saído: nunca dizer "nada foi enviado")."""
+    import httpx
+    from .portao_site import SitePausado
+    if isinstance(e, SitePausado):          # vem antes: SitePausado é um ConnectError
+        registrar(logging.WARNING, "patrocinios_contrato", "Envio do contrato: envios ao site pausados", site_id=int(sid), erro=str(e)[:200])
+        raise HTTPException(503, f"Envio ao site em espera: {e}. Nada foi enviado. Em Máquinas, use Retomar e tente de novo.") from e
+    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+        registrar(logging.WARNING, "patrocinios_contrato", "Envio do contrato: o site não respondeu", site_id=int(sid), erro=type(e).__name__)
+        raise HTTPException(502, "O site não respondeu agora: nada foi enviado. Tente de novo em instantes") from e
+    try:
+        x = _envio_confirmado(wp, sid, link, inicio)
+    except Exception:  # noqa: BLE001
+        x = None
+    registrar(logging.WARNING, "patrocinios_contrato", "Envio do contrato sem resposta do site", site_id=int(sid), erro=type(e).__name__, confirmado=bool(x))
+    if not x:
+        raise HTTPException(504, "O site demorou para responder e não confirmou o envio. Confira o histórico da proposta antes de tentar de novo.") from e
+    _gravar(con, x)
+    if doc_aut:
+        con.execute("UPDATE patrocinio_autentique SET situacao='pendente' WHERE id=?", (doc_aut["linha"],))
+    registrar(logging.INFO, "patrocinios_contrato", "Contrato do patrocínio enviado pelo painel (confirmado depois)", site_id=int(sid), autentique=bool(doc_aut), pagamento=bool(b.pagamento))
+
+
 @router.post("/{sid}/enviar-contrato")
 def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("admin"))) -> dict:
     """Cria o contrato na Autentique (PDF anexado) ou usa o link colado; o site manda o e-mail com o link (e o de pagamento, se pedido)."""
@@ -505,11 +562,16 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
         corpo = {"contrato_link": link, "pagamento": bool(b.pagamento), "autor_painel": _txt((u or {}).get("nome") or (u or {}).get("email") or "painel", 60)}
         if prazo:
             corpo["prazo"] = prazo
+        wp = _wp()
+        inicio = datetime.now(timezone.utc)
         try:
-            resp = _wp().h.post(f"{ROTA}/{int(sid)}/enviar-contrato", json=corpo)
+            # o site cria o link do Mercado Pago na mesma chamada (pagamento=true) antes do e-mail: dá mais tempo que o padrão
+            resp = wp.h.post(f"{ROTA}/{int(sid)}/enviar-contrato", json=corpo, timeout=TIMEOUT_CONTRATO)
         except Exception as e:  # noqa: BLE001
-            registrar(logging.WARNING, "patrocinios_contrato", "Envio do contrato: o site não respondeu", site_id=int(sid), erro=type(e).__name__)
-            raise HTTPException(502, "O site não respondeu agora: nada foi enviado. Tente de novo em instantes") from e
+            _falha_no_envio(con, wp, sid, link, inicio, e, doc_aut, b)
+            con.commit()
+            return {"mensagem": "Contrato enviado: o site demorou para responder, mas o envio aparece no histórico da proposta."
+                                + (" Confira lá se o link de pagamento foi junto." if b.pagamento else ""), "patrocinio": _detalhe(_um(con, sid), con)}
         if resp.status_code >= 400:
             if resp.status_code == 404 and str(_json(resp).get("code") or "") in ("", "rest_no_route"):
                 raise HTTPException(409, MSG_SITE_SEM_ENVIO)

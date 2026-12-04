@@ -45,6 +45,7 @@ MODOS_RAPIDOS |= {"ingressos_por_pessoa"}   # CAMP-INGRESSOS 20/11/2026: lista d
 MODOS_RAPIDOS |= {"fila_nome_fundo"}   # 19/11/2026: nome do arquiteto (fundo) ao lado do código nas linhas da Home
 MODOS_RAPIDOS |= {"emkt_sender"}   # 18/11/2026 CAMP-SENDER: quem aceita e-mails da CAMP (lista do site, situação no Sender, filtros; contrato 1.15; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_autentique"}   # CAMP-PAT-AUTENTIQUE 23/11/2026: contrato do patrocínio pela Autentique (site e Autentique falsos; contrato 1.32)
+MODOS_RAPIDOS |= {"patrocinios_envio_falha"}   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
 MODOS_RAPIDOS |= {"rouanet_projeto"}   # CAMP-ROUANET 24/11/2026: orçamento do projeto PRONAC 2613864, item e nota fiscal nas despesas, notas da CAMP para o projeto, DRE sem contar duas vezes, prestação de contas (linha própria)
 MODOS_RAPIDOS |= {"financeiro_contas_fixas"}   # CAMP-FIN 24/11/2026: aluguel, pessoal e contas fixas (categorias, DRE, casar com o Mercado Pago, situação do mês, projeção, privacidade, LGPD; linha própria)
 MODOS_RAPIDOS |= {"financeiro_inteligencia"}   # CAMP-FIN 24/11/2026: inteligência do Financeiro (regras aprendidas, alertas, recorrentes, projeção, busca natural, leitura desligada; linha própria)
@@ -24008,7 +24009,7 @@ def filho(modo):
         fila = []
         class H:
             def get(s, path, params=None): return Resp(200, {"itens": []})
-            def post(s, path, json=None): posts.append((path, json)); return fila.pop(0) if fila else Resp(200, {"ok": True})
+            def post(s, path, json=None, **kw): posts.append((path, json)); return fila.pop(0) if fila else Resp(200, {"ok": True})
         class WPF:
             h = H()
         pt._wp = lambda: WPF()
@@ -24083,6 +24084,69 @@ def filho(modo):
         from app.log_tecnico import LOG_FILE
         log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
         ver("log técnico sem token, nome nem e-mail", not any(t_ in log_ for t_ in ("tok-SEGREDO", "Ana Diretora", "ana@exemplo.com")))
+        for l in res: print(l)
+    elif modo == "patrocinios_envio_falha":
+        # CAMP-PAT-ENVIO 04/12/2026 (site FALSO). Rafael: "não consigo enviar o patrocinio" (aviso "O site não respondeu agora: nada foi enviado").
+        # Qualquer exceção virava essa frase: envios pausados (disjuntor/Máquinas), tempo esgotado (o site cria o link do Mercado Pago na
+        # mesma chamada e pode ter mandado o e-mail) e rede. Prova: pausado → 503 com o motivo e o que fazer; sem conexão → nada foi enviado;
+        # tempo esgotado e o site mostra o envio → sucesso gravado; tempo esgotado sem envio → 504 sem dizer "nada foi enviado"; prazo maior.
+        init_db(); _aplicar_migracoes_real()
+        import httpx as _hx, time as _t
+        from datetime import datetime as _dtm, timezone as _tz
+        from fastapi.testclient import TestClient
+        from app import auth, patrocinios as pt, portao_site as ps
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d, s.content, s.headers = code, dados, b"", {}
+            def json(s): return s._d
+        REG = {"id": 901, "protocolo": "CAMP-2026-118192", "recebida_em": "2026-12-01T12:00:00+00:00", "cota": "parceiro", "valor_anual": 12000, "modalidade": "mensal",
+               "nome_marca": "Exemplo", "razao_social": "Exemplo Ltda", "nome": "Ana Diretora", "email": "ana@exemplo.com", "etapa": "recebida",
+               "pagamentos": [], "meses_pagos": 0, "valor_pago": 0, "notas": [], "historico": [], "alterado_em": "2026-12-01T12:00:00+00:00"}
+        pt._gravar(c, REG)
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)"); c.commit()
+        est = {"erro": None, "itens": [], "gets": [], "kw": []}
+        class H:
+            def get(s, path, params=None, **kw): est["gets"].append((path, dict(params or {}))); return Resp(200, {"itens": est["itens"]})
+            def post(s, path, json=None, **kw):
+                est["kw"].append(kw)
+                if est["erro"]: raise est["erro"]
+                return Resp(200, {"ok": True, "enviado": True, "via": "sender", "link_pagamento": "https://mp/x", "registro": dict(REG, etapa="contrato_enviado")})
+        class WPF:
+            h = H()
+        pt._wp = lambda: WPF()
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        corpo = {"contrato_link": "https://drive.example.com/contrato", "pagamento": True}
+        est["erro"] = ps.SitePausado("site sobrecarregado: envios pausados até 14:05 (tempo esgotado)")
+        r1 = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        d1 = r1.json().get("erro", "")
+        ver("envios pausados: 503 com o motivo real e o que fazer (não é \"o site não respondeu\")", r1.status_code == 503 and "14:05" in d1 and "Nada foi enviado" in d1 and "Retomar" in d1 and "não respondeu" not in d1, (r1.status_code, d1))
+        est["erro"] = ps.SitePausado("envios ao site pausados em Máquinas (Retomar para voltar a enviar)")
+        r1b = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        ver("pausa manual em Máquinas: 503 dizendo isso", r1b.status_code == 503 and "Máquinas" in r1b.json().get("erro", ""), r1b.text[:200])
+        est["erro"] = _hx.ConnectError("recusada")
+        r2 = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        ver("sem conexão: 502, nada foi enviado", r2.status_code == 502 and "nada foi enviado" in r2.json().get("erro", ""), r2.text[:200])
+        ver("envio com prazo maior que o padrão (link do Mercado Pago + e-mail na mesma chamada)", est["kw"] and float(est["kw"][-1].get("timeout") or 0) > 90, est["kw"][-1:])
+        est["erro"], est["gets"], est["itens"] = _hx.ReadTimeout("demorou"), [], [dict(REG, contrato_link="https://drive.example.com/antigo", contrato_enviado_em="2026-12-01T12:00:00+00:00")]
+        r3 = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        d3 = r3.json().get("erro", "")
+        ver("tempo esgotado e o site não mostra o envio: 504, sem dizer \"nada foi enviado\", pede para conferir o histórico", r3.status_code == 504 and "nada foi enviado" not in d3.lower() and "histórico" in d3, (r3.status_code, d3))
+        ver("confirmação relê a proposta no site (desde)", est["gets"] and est["gets"][-1][0] == pt.ROTA and est["gets"][-1][1].get("desde"), est["gets"])
+        agora = _dtm.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        est["erro"], est["itens"] = _hx.ReadTimeout("demorou"), [dict(REG, contrato_link="https://drive.example.com/contrato", contrato_enviado_em=agora, etapa="contrato_enviado")]
+        r4 = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        ver("tempo esgotado mas o site enviou: 200, avisa para conferir o link de pagamento, grava a etapa", r4.status_code == 200 and "pagamento" in r4.json().get("mensagem", "")
+            and c.execute("SELECT etapa FROM patrocinio WHERE site_id=901").fetchone()[0] == "contrato_enviado", r4.text[:300])
+        est["erro"], est["itens"] = _hx.RemoteProtocolError("cortou"), []
+        r5 = x.post("/api/patrocinios/901/enviar-contrato", json=corpo)
+        ver("conexão cortada no meio e sem confirmação: 504", r5.status_code == 504, r5.text[:200])
+        hh = ps._hhmm(_t.time())
+        from zoneinfo import ZoneInfo as _Z
+        ver("hora da pausa no fuso de São Paulo", hh == _dtm.now(_Z("America/Sao_Paulo")).strftime("%H:%M"), hh)
         for l in res: print(l)
     elif modo == "doacoes_pedem_acao":
         # CAMP-DOA-LISTA 21/11/2026 (site e Autentique FALSOS). Rafael: "ele sumiu da lista de doações" (depois de assinar o contrato). Com a
@@ -28490,6 +28554,14 @@ else:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Financeiro · contas fixas: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 28, "Financeiro · contas fixas: todas as verificações rodaram")
 
+print("Patrocínio de empresas · envio do contrato sem resposta do site: pausado (motivo e Retomar), sem conexão, tempo esgotado confirmado relendo a proposta, prazo maior")
+rc, out = rodar("patrocinios_envio_falha", f"{tmp}/patrocinios_envio_falha.db")
+if rc != 0: ok(False, f"teste patrocinios_envio_falha não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · envio do contrato: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Patrocínios · envio do contrato: todas as verificações rodaram")
 print("Patrocínio de empresas · contrato pela Autentique: PDF → documento, e-mail do site com o link (e o pagamento junto), reaproveita, assinatura confere a etapa, PDF assinado, desligada, site antigo")
 rc, out = rodar("patrocinios_autentique", f"{tmp}/patrocinios_autentique.db")
 if rc != 0: ok(False, f"teste patrocinios_autentique não rodou -> {out[-1500:]}")
