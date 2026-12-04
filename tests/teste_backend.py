@@ -46,6 +46,7 @@ MODOS_RAPIDOS |= {"fila_nome_fundo"}   # 19/11/2026: nome do arquiteto (fundo) a
 MODOS_RAPIDOS |= {"emkt_sender"}   # 18/11/2026 CAMP-SENDER: quem aceita e-mails da CAMP (lista do site, situação no Sender, filtros; contrato 1.15; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_autentique"}   # CAMP-PAT-AUTENTIQUE 23/11/2026: contrato do patrocínio pela Autentique (site e Autentique falsos; contrato 1.32)
 MODOS_RAPIDOS |= {"patrocinios_envio_falha"}
+MODOS_RAPIDOS |= {"autentique_assinantes"}   # CAMP-AUT-ASSINANTES 04/12/2026: quem assina pela empresa por e-mail (a Autentique manda o pedido), várias pessoas
 MODOS_RAPIDOS |= {"patrocinios_vincular_autentique"}   # CAMP-PAT-VINCULAR 04/12/2026: troca o contrato por um documento que já existe na Autentique, sem e-mail
 MODOS_RAPIDOS |= {"patrocinios_reenvio_portao"}   # CAMP-PAT-REENVIO 04/12/2026: erro do plugin não pausa o site; reenviar com o documento da Autentique; recusa do MP com o motivo   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
 MODOS_RAPIDOS |= {"rouanet_projeto"}   # CAMP-ROUANET 24/11/2026: orçamento do projeto PRONAC 2613864, item e nota fiscal nas despesas, notas da CAMP para o projeto, DRE sem contar duas vezes, prestação de contas (linha própria)
@@ -24225,6 +24226,100 @@ def filho(modo):
         r4 = x.post("/api/patrocinios/903/enviar-contrato", json={"contrato_link": "https://assina.ae/outro", "pagamento": True})
         ver("MP fora (502 camp_mp_falhou com o motivo): a tela mostra o motivo", r4.status_code == 502 and "HTTP 503" in r4.json().get("erro", ""), r4.text[:200])
         for l in res: print(l)
+    elif modo == "autentique_assinantes":
+        # CAMP-AUT-ASSINANTES 04/12/2026 (site e Autentique FALSOS). Rafael: "eu como camp recebi, eles 2 sao externos" (Edson e Calazans, da
+        # Unkê, não receberam nada): quem assina pela empresa ia só por NOME (a Autentique não manda e-mail) e só uma pessoa. Prova: com a lista,
+        # cada pessoa vai por E-MAIL no createDocument (+ a CAMP); sem lista, o pedido antigo (por nome); e-mail inválido → 400 sem criar;
+        # o mesmo PDF com outras pessoas cria outro documento (não reaproveita); a situação mostra cada pessoa; doação também passa a lista.
+        init_db(); _aplicar_migracoes_real()
+        import json as _j, base64 as _b64
+        from fastapi.testclient import TestClient
+        from app import auth, patrocinios as pt, doacoes_acervo as da, autentique as au
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        # 1) o pedido à Autentique (createDocument) com a lista e sem ela
+        pedidos = []
+        def falso_pedir(tk, **kw):
+            ops = _j.loads(kw["data"]["operations"]); sg = ops["variables"]["signers"]; pedidos.append(sg)
+            return {"createDocument": {"id": f"doc{len(pedidos)}", "signatures": [
+                {"public_id": f"p{i}", "name": x.get("name") or "", "email": x.get("email") or "", "action": {"name": "SIGN"}, "link": {"short_link": f"https://assina.ae/L{len(pedidos)}{i}"}}
+                for i, x in enumerate(sg)]}}
+        au._pedir = falso_pedir
+        try:
+            d1 = au.criar_documento("tk", "Contrato", b"%PDF-1.4", "c.pdf", "Ana", "camp@camp.arq.br",
+                                    externos=[{"nome": "Edson Teste", "email": "edson@exemplo.com"}, {"nome": "Calazans Teste", "email": "calazans@exemplo.com"}])
+            sg = pedidos[-1]
+            ver("com a lista: 3 pessoas no createDocument, todas por e-mail (Autentique manda o pedido)", len(sg) == 3 and all(x.get("email") for x in sg)
+                and {x["email"] for x in sg} == {"edson@exemplo.com", "calazans@exemplo.com", "camp@camp.arq.br"}, sg)
+            ver("com a lista: link = o da 1ª pessoa de fora; papéis guardados, sem nome nem e-mail (LGPD)", d1["link"] == "https://assina.ae/L10" and [a["papel"] for a in d1["assinantes"]] == ["doador", "doador", "camp"]
+                and "Calazans" not in str(d1["assinantes"]) and "@" not in str(d1["assinantes"]), d1)
+        except TypeError as e:
+            ver("com a lista: 3 pessoas no createDocument, todas por e-mail (Autentique manda o pedido)", False, f"criar_documento sem lista: {e}")
+            ver("com a lista: link = o da 1ª pessoa de fora; papéis guardados, sem nome nem e-mail (LGPD)", False, "")
+        au.criar_documento("tk", "Contrato", b"%PDF-1.4", "c.pdf", "Ana", "camp@camp.arq.br")
+        ver("sem a lista: o pedido antigo (quem assina pela empresa só por nome, sem e-mail)", pedidos[-1][0] == {"name": "Ana", "action": "SIGN"} and pedidos[-1][1]["email"] == "camp@camp.arq.br", pedidos[-1])
+        # 2) a rota do patrocínio
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d, s.headers = code, dados, {}
+            def json(s): return s._d
+        posts = []
+        class H:
+            def get(s, path, params=None, **kw): return Resp(200, {"itens": []})
+            def post(s, path, json=None, **kw): posts.append((path, json)); return Resp(200, {"ok": True, "enviado": True, "via": "sender", "link_pagamento": ""})
+        class WPF:
+            h = H()
+        pt._wp = lambda: WPF(); da._wp = lambda: WPF()
+        REG = {"id": 951, "protocolo": "CAMP-2026-000951", "recebida_em": "2026-12-04T12:00:00+00:00", "cota": "parceiro", "valor_anual": 12000, "modalidade": "mensal",
+               "nome_marca": "Exemplo", "razao_social": "Exemplo Ltda", "cnpj": "11.222.333/0001-81", "nome": "Edson Teste", "email": "edson@exemplo.com", "etapa": "recebida",
+               "pagamentos": [], "meses_pagos": 0, "valor_pago": 0, "notas": [], "historico": [], "alterado_em": "2026-12-04T12:00:00+00:00"}
+        pt._gravar(c, REG); c.commit()
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)")
+        c.execute("UPDATE configuracao SET valor='tok-X' WHERE chave='autentique.token'"); c.execute("UPDATE configuracao SET valor='1' WHERE chave='autentique.ligado'")
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('autentique.assinante_camp','camp@camp.arq.br','',0)"); c.commit()
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        PDF = "data:application/pdf;base64," + _b64.b64encode(b"%PDF-1.4 contrato").decode()
+        n0 = len(pedidos)
+        r0 = x.post("/api/patrocinios/951/enviar-contrato", json={"pdf_base64": PDF, "pdf_nome": "c.pdf", "assinantes": [{"nome": "Edson Teste", "email": "edson-sem-arroba"}]})
+        ver("e-mail inválido: 400 e nada criado na Autentique nem enviado ao site", r0.status_code == 400 and "e-mail inválido" in r0.text and len(pedidos) == n0 and not posts, r0.text[:200])
+        dois = [{"nome": "Edson Teste", "email": "edson@exemplo.com"}, {"nome": "Calazans Teste", "email": "Calazans@Exemplo.com"}, {"nome": "Repetido", "email": "edson@exemplo.com"}]
+        r1 = x.post("/api/patrocinios/951/enviar-contrato", json={"pdf_base64": PDF, "pdf_nome": "c.pdf", "assinantes": dois})
+        sg = pedidos[-1] if len(pedidos) > n0 else []
+        ver("rota do patrocínio: as 2 pessoas (sem repetir) + CAMP vão por e-mail à Autentique", r1.status_code == 200 and len(sg) == 3 and [x_.get("email") for x_ in sg] == ["edson@exemplo.com", "calazans@exemplo.com", "camp@camp.arq.br"], (r1.status_code, r1.text[:200], sg))
+        ver("a mensagem diz que a Autentique mandou o pedido a 2 pessoas", "2 pessoas" in r1.json().get("mensagem", ""), r1.text[:300])
+        lista = ((r1.json().get("patrocinio") or {}).get("autentique") or {}).get("lista") or []
+        ver("situação: uma linha por pessoa (2 de fora + CAMP, falta assinar), sem nome guardado", [l_.get("papel") for l_ in lista] == ["empresa", "empresa", "camp"] and not any(l_.get("assinado_em") for l_ in lista)
+            and "Edson" not in c.execute("SELECT assinantes FROM patrocinio_autentique WHERE site_id=951 ORDER BY id DESC LIMIT 1").fetchone()[0], lista)
+        c.execute("UPDATE patrocinio_autentique SET situacao='criado' WHERE site_id=951"); c.commit()   # como se o e-mail não tivesse saído
+        n1 = len(pedidos)
+        x.post("/api/patrocinios/951/enviar-contrato", json={"pdf_base64": PDF, "pdf_nome": "c.pdf", "assinantes": dois[:1]})
+        n2 = len(pedidos)
+        c.execute("UPDATE patrocinio_autentique SET situacao='criado' WHERE site_id=951 AND situacao='pendente'"); c.commit()
+        x.post("/api/patrocinios/951/enviar-contrato", json={"pdf_base64": PDF, "pdf_nome": "c.pdf", "assinantes": dois[:1]})
+        ver("o mesmo PDF com outras pessoas: cria outro documento; com as mesmas pessoas: reaproveita", n2 == n1 + 1 and len(pedidos) == n2, (n2 - n1, len(pedidos) - n2))
+        # 3) a doação passa a lista
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='autentique.ligado'"); c.commit()
+        vistos = []
+        orig = au.criar_documento
+        def espia(*a, **kw): vistos.append(kw.get("externos")); return orig(*a, **kw)
+        au.criar_documento = espia
+        try:
+            da._gravar(c, {"id": 952, "protocolo": "CAMP-2026-000952", "nome": "Pessoa Doadora", "email": "doa@exemplo.com", "etapa": "aprovada", "recebida_em": "2026-12-04T12:00:00+00:00"}); c.commit()
+            # o caso real: já havia um documento por NOME esperando assinatura, com o MESMO PDF
+            import hashlib as _h
+            c.execute("INSERT INTO doacao_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao) VALUES (952,'docnome','https://assina.ae/N',?,'[]','pendente')",
+                      (_h.sha256(b"%PDF-1.4 contrato").hexdigest(),)); c.commit()
+            nd = len(pedidos)
+            x.post("/api/doacoes-acervo/952/enviar-contrato", json={"pdf_base64": PDF, "pdf_nome": "c.pdf", "assinantes": [{"nome": "Pessoa Doadora", "email": "doa@exemplo.com"}]})
+            ver("doação: a lista chega à Autentique", bool(vistos) and vistos[-1] == [{"nome": "Pessoa Doadora", "email": "doa@exemplo.com"}], vistos)
+            sits = dict(c.execute("SELECT documento_id, situacao FROM doacao_autentique WHERE site_id=952").fetchall())
+            ver("doação com documento antigo por nome: cria outro (por e-mail) e o antigo fica Trocado por outro documento", len(pedidos) == nd + 1 and sits.get("docnome") == "substituido"
+                and sum(1 for k in sits if k != "docnome") == 1, (len(pedidos) - nd, sits))
+        except Exception as e:  # noqa: BLE001
+            ver("doação: a lista chega à Autentique", False, repr(e)[:200])
+        for l in res: print(l)
     elif modo == "patrocinios_vincular_autentique":
         # CAMP-PAT-VINCULAR 04/12/2026 (site e Autentique FALSOS). Rafael: "preciso trocar o contrato.. é esse o correto e ambos ja assinaram
         # https://painel.autentique.com.br/documentos/<id>". O painel só criava documento a partir do PDF. Prova: vincular pelo endereço grava o
@@ -28708,6 +28803,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · envio do contrato: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Patrocínios · envio do contrato: todas as verificações rodaram")
+print("Autentique · quem assina pela empresa por e-mail: várias pessoas, a Autentique manda o pedido; sem lista, o pedido antigo")
+rc, out = rodar("autentique_assinantes", f"{tmp}/autentique_assinantes.db")
+if rc != 0: ok(False, f"teste autentique_assinantes não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Autentique · assinantes: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 10, "Autentique · assinantes: todas as verificações rodaram")
 print("Patrocínio de empresas · usar documento já existente na Autentique: troca o contrato sem e-mail, anterior trocado, nota e Contrato assinado")
 rc, out = rodar("patrocinios_vincular_autentique", f"{tmp}/patrocinios_vincular_autentique.db")
 if rc != 0: ok(False, f"teste patrocinios_vincular_autentique não rodou -> {out[-1500:]}")

@@ -424,6 +424,11 @@ ETAPAS_ANTES_ASSINADO = ("recebida", "em_conversa", "aguardando_pagamento", "con
 MSG_SITE_SEM_ENVIO = "O site ainda não manda o contrato do patrocínio: avise quem cuida do site (plugin da CAMP 1.41.0 ou mais novo). Nada foi enviado."
 
 
+class Assinante(BaseModel):
+    nome: str | None = None
+    email: str | None = None
+
+
 class EnvioContrato(BaseModel):
     contrato_link: str | None = None
     prazo: str | None = None
@@ -431,6 +436,7 @@ class EnvioContrato(BaseModel):
     pdf_base64: str | None = None
     pdf_nome: str | None = None
     reenviar_autentique: bool = False   # CAMP-PAT-REENVIO: manda o e-mail com o documento que já está na Autentique (não cria outro)
+    assinantes: list[Assinante] | None = None   # CAMP-AUT-ASSINANTES: quem assina pelo outro lado, por e-mail (a Autentique manda o pedido)
 
 
 def _pdf_do_corpo(con, b: EnvioContrato) -> bytes:
@@ -447,19 +453,22 @@ def _pdf_do_corpo(con, b: EnvioContrato) -> bytes:
     return pdf
 
 
-def _criar_na_autentique(con, r, pdf: bytes, nome_arq: str, ator: str) -> dict:
+def _criar_na_autentique(con, r, pdf: bytes, nome_arq: str, ator: str, externos: list[dict] | None = None) -> dict:
     """Cria (ou reaproveita, se o mesmo PDF já foi criado e o e-mail não saiu) o documento. Erro → HTTPException (nada foi enviado)."""
     sid = int(r["site_id"])
     if r["anonimizado"]:
         raise HTTPException(409, "Os dados do responsável foram apagados (LGPD): não dá para mandar contrato.")
     sha = hashlib.sha256(pdf).hexdigest()
+    k_ass = aut.chave_assinantes(externos or [])
+    if k_ass:                                     # CAMP-AUT-ASSINANTES: o mesmo PDF com outras pessoas assinando é outro documento
+        sha = f"{sha}:{k_ass}"
     v = con.execute("SELECT id, documento_id, link FROM patrocinio_autentique WHERE site_id=? AND situacao='criado' AND pdf_sha256=? ORDER BY id DESC LIMIT 1",
                     (sid, sha)).fetchone()
     if v and v["link"]:
         return {"linha": v["id"], "id": v["documento_id"], "link": v["link"], "reaproveitado": True}
     nome_doc = f"Contrato de patrocínio · {r['empresa'] or ''} · {r['protocolo'] or sid}".replace(" ·  · ", " · ")
     try:
-        d = aut.criar_documento(aut.token(con), nome_doc, pdf, nome_arq, r["nome"] or (r["empresa"] or "Responsável da empresa"), aut.assinante_camp(con))
+        d = aut.criar_documento(aut.token(con), nome_doc, pdf, nome_arq, r["nome"] or (r["empresa"] or "Responsável da empresa"), aut.assinante_camp(con), **({"externos": externos} if externos else {}))
     except aut.ErroAutentique as e:
         registrar(logging.WARNING, "autentique_criar", "Autentique não criou o contrato do patrocínio", site_id=sid)
         raise HTTPException(502, f"{e} Nada foi enviado.") from e
@@ -468,6 +477,8 @@ def _criar_na_autentique(con, r, pdf: bytes, nome_arq: str, ator: str) -> dict:
     assin = [dict(x, papel="empresa" if x.get("papel") == "doador" else x.get("papel")) for x in d["assinantes"]]
     cur = con.execute("INSERT INTO patrocinio_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao, criado_por) VALUES (?,?,?,?,?, 'criado', ?)",
                       (sid, d["id"], d["link"], sha, json.dumps(assin, ensure_ascii=False), ator))
+    if externos:                                  # CAMP-AUT-ASSINANTES: o documento antigo (por nome) ainda esperando assinatura sai da conferência
+        con.execute("UPDATE patrocinio_autentique SET situacao='substituido' WHERE site_id=? AND id<>? AND situacao IN ('criado','pendente')", (sid, cur.lastrowid))
     con.commit()                                  # o documento existe na Autentique: fica guardado mesmo se o e-mail falhar (reaproveita)
     registrar(logging.INFO, "autentique_criar", "Contrato do patrocínio criado na Autentique", site_id=sid)
     return {"linha": cur.lastrowid, "id": d["id"], "link": d["link"], "reaproveitado": False}
@@ -495,7 +506,9 @@ def _aut_info(con, sid: int) -> dict | None:
     a = json.loads(v["assinantes"] or "[]")
     return {"documento_id": v["documento_id"], "situacao": v["situacao"], "situacao_nome": SIT_AUT.get(v["situacao"], v["situacao"]),
             "link": v["link"] or "", "assinantes": len(a), "assinaram": sum(1 for x in a if x.get("assinado_em")),
-            "assinado_em": v["assinado_em"] or "", "criado_em": v["criado_em"], "conferido_em": v["conferido_em"] or "", "erro": v["erro"] or ""}
+            "assinado_em": v["assinado_em"] or "", "criado_em": v["criado_em"], "conferido_em": v["conferido_em"] or "", "erro": v["erro"] or "",
+            "lista": [{"papel": str(x.get("papel") or ""),
+                       "assinado_em": str(x.get("assinado_em") or ""), "recusado_em": str(x.get("recusado_em") or "")} for x in a if isinstance(x, dict)]}
 
 
 def _sem_portao(wp):
@@ -567,6 +580,12 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
             if not doc_aut:
                 raise HTTPException(409, "Esta proposta não tem contrato na Autentique esperando assinatura: anexe o PDF ou cole o link. Nada foi enviado.")
         pdf = _pdf_do_corpo(con, b) if b.pdf_base64 else None
+        externos = []
+        if pdf and b.assinantes:                 # CAMP-AUT-ASSINANTES: cada pessoa de fora por e-mail (a Autentique manda o pedido)
+            try:
+                externos = aut.normalizar_assinantes([x.model_dump() for x in b.assinantes], aut.assinante_camp(con))
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
         link = doc_aut["link"] if doc_aut else ("" if pdf else (b.contrato_link or "").strip())
         if not pdf and not link:
             raise HTTPException(400, "Informe o link do contrato para assinatura" + (" ou anexe o PDF do contrato" if aut.ativo(con) else ""))
@@ -577,7 +596,7 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
             raise HTTPException(400, "Prazo para assinar: uma data (AAAA-MM-DD)")
         ator = (u or {}).get("email") or "painel"
         if pdf:
-            doc_aut = _criar_na_autentique(con, r, pdf, b.pdf_nome or "", ator)
+            doc_aut = _criar_na_autentique(con, r, pdf, b.pdf_nome or "", ator, externos)
             link = doc_aut["link"]
         corpo = {"contrato_link": link, "pagamento": bool(b.pagamento), "autor_painel": _txt((u or {}).get("nome") or (u or {}).get("email") or "painel", 60)}
         if prazo:
@@ -607,6 +626,8 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
         msg = (("E-mail com o link de assinatura (o mesmo documento da Autentique) enviado " if doc_aut.get("reaproveitado") else "Contrato criado na Autentique e e-mail com o link de assinatura enviado ")
                if doc_aut else "E-mail do contrato enviado ") + via + (
             ", com o link de pagamento." if d.get("link_pagamento") else ".")
+        if externos and doc_aut and not doc_aut.get("reaproveitado"):
+            msg += f" A Autentique também mandou o pedido de assinatura a {len(externos)} pessoa{'s' if len(externos) > 1 else ''} por e-mail."
         registrar(logging.INFO, "patrocinios_contrato", "Contrato do patrocínio enviado pelo painel", site_id=int(sid), autentique=bool(doc_aut), pagamento=bool(b.pagamento))
         return {"mensagem": msg, "patrocinio": _detalhe(_um(con, sid), con)}
     finally:

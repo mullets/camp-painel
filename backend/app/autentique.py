@@ -17,6 +17,7 @@ acervo, o contrato é criado sozinho na Autentique (plano grátis: 10 documentos
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -154,10 +155,49 @@ def _assinaturas(lst) -> list[dict]:
     return out
 
 
-def criar_documento(tk: str, nome_doc: str, pdf: bytes, nome_arquivo: str, nome_doador: str, email_camp: str = "") -> dict:
-    """Cria o documento com quem doa (por NOME: sem e-mail da Autentique, volta o link) e, se houver, quem assina pela CAMP (por e-mail).
-    Devolve {id, link (de quem doa), assinantes: [{public_id, papel}]}."""
-    signers = [{"name": nome_doador[:120] or "Quem doa o acervo", "action": "SIGN"}]
+MAX_ASSINANTES = 5
+_RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalizar_assinantes(lista, email_camp: str = "") -> list[dict]:
+    """CAMP-AUT-ASSINANTES: [{nome, email}] de quem assina pelo outro lado (1–5), e-mail válido, sem repetir (nem o da CAMP).
+    Levanta ValueError com a frase para a tela. Lista vazia → [] (comportamento antigo: por nome, com link)."""
+    out, vistos = [], set()
+    for x in lista or []:
+        if not isinstance(x, dict):
+            x = x.model_dump() if hasattr(x, "model_dump") else {}
+        nome = re.sub(r"\s+", " ", str(x.get("nome") or "")).strip()[:120]
+        email = str(x.get("email") or "").strip().lower()
+        if not nome and not email:
+            continue
+        if not email or not _RE_EMAIL.match(email) or len(email) > 200:
+            raise ValueError(f"Quem assina: e-mail inválido{(' de ' + nome) if nome else ''}. Nada foi enviado.")
+        if email in vistos or (email_camp and email == email_camp.strip().lower()):
+            continue
+        vistos.add(email)
+        out.append({"nome": nome, "email": email})
+    if len(out) > MAX_ASSINANTES:
+        raise ValueError(f"Quem assina: no máximo {MAX_ASSINANTES} pessoas. Nada foi enviado.")
+    return out
+
+
+def chave_assinantes(externos: list[dict]) -> str:
+    """Parte do pdf_sha256 que distingue o mesmo PDF com outras pessoas assinando ("" = sem lista: chave antiga)."""
+    if not externos:
+        return ""
+    return hashlib.sha256(json.dumps(sorted(x["email"] for x in externos)).encode()).hexdigest()[:16]
+
+
+def criar_documento(tk: str, nome_doc: str, pdf: bytes, nome_arquivo: str, nome_doador: str, email_camp: str = "",
+                    externos: list[dict] | None = None) -> dict:
+    """Cria o documento. Sem `externos`: quem doa/assina pela empresa vai por NOME (a Autentique não manda e-mail; volta o link).
+    Com `externos` [{nome, email}] (CAMP-AUT-ASSINANTES): cada pessoa vai por E-MAIL, e a própria Autentique manda o pedido de assinatura.
+    Quem assina pela CAMP vai por e-mail. Devolve {id, link (da 1ª pessoa de fora), assinantes: [{public_id, papel}]} (sem nome nem e-mail: LGPD)."""
+    externos = list(externos or [])
+    if externos:
+        signers = [{"email": x["email"], "name": x["nome"][:120] or x["email"], "action": "SIGN"} for x in externos]
+    else:
+        signers = [{"name": nome_doador[:120] or "Quem doa o acervo", "action": "SIGN"}]
     if email_camp:
         signers.append({"email": email_camp, "action": "SIGN"})
     # Rodapé de autenticação em todas as páginas (Rafael 20/11/2026: "rodapé em todas"): ninguém troca uma página do meio.
@@ -172,10 +212,13 @@ def criar_documento(tk: str, nome_doc: str, pdf: bytes, nome_arquivo: str, nome_
     if not doc or not doc.get("id"):
         raise ErroAutentique("A Autentique não devolveu o documento criado. Confira na Autentique antes de tentar de novo.")
     sigs = [s for s in _assinaturas(doc.get("signatures")) if s["acao"]]
-    doador = next((s for s in sigs if s["link"] and (not email_camp or s["email"] != email_camp)), None)
+    camp = (email_camp or "").strip().lower()
+    de_fora = [s for s in sigs if not camp or s["email"] != camp]
+    doador = next((s for s in de_fora if s["link"]), None)
     if not doador:
         raise ErroAutentique("A Autentique criou o documento mas não devolveu o link de assinatura. Abra o documento na Autentique e cole o link.")
-    assin = [{"public_id": s["public_id"], "papel": "doador" if s is doador else "camp"} for s in sigs]
+    # Sem nome nem e-mail no que o painel guarda (LGPD: a anonimização da doação/proposta não passa por aqui): só public_id e papel.
+    assin = [{"public_id": s["public_id"], "papel": "doador" if s in de_fora else "camp"} for s in sigs]
     return {"id": str(doc["id"]), "link": doador["link"], "assinantes": assin}
 
 
