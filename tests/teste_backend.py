@@ -46,6 +46,7 @@ MODOS_RAPIDOS |= {"fila_nome_fundo"}   # 19/11/2026: nome do arquiteto (fundo) a
 MODOS_RAPIDOS |= {"emkt_sender"}   # 18/11/2026 CAMP-SENDER: quem aceita e-mails da CAMP (lista do site, situação no Sender, filtros; contrato 1.15; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_autentique"}   # CAMP-PAT-AUTENTIQUE 23/11/2026: contrato do patrocínio pela Autentique (site e Autentique falsos; contrato 1.32)
 MODOS_RAPIDOS |= {"patrocinios_envio_falha"}
+MODOS_RAPIDOS |= {"patrocinios_link_email"}   # CAMP-PAT-LINK 04/12/2026: contrato assinado por todos → link de pagamento por e-mail, uma vez
 MODOS_RAPIDOS |= {"patrocinios_vincular_autentique"}   # CAMP-PAT-VINCULAR 04/12/2026: troca o contrato por um documento que já existe na Autentique, sem e-mail
 MODOS_RAPIDOS |= {"patrocinios_reenvio_portao"}   # CAMP-PAT-REENVIO 04/12/2026: erro do plugin não pausa o site; reenviar com o documento da Autentique; recusa do MP com o motivo   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
 MODOS_RAPIDOS |= {"rouanet_projeto"}   # CAMP-ROUANET 24/11/2026: orçamento do projeto PRONAC 2613864, item e nota fiscal nas despesas, notas da CAMP para o projeto, DRE sem contar duas vezes, prestação de contas (linha própria)
@@ -24225,6 +24226,94 @@ def filho(modo):
         r4 = x.post("/api/patrocinios/903/enviar-contrato", json={"contrato_link": "https://assina.ae/outro", "pagamento": True})
         ver("MP fora (502 camp_mp_falhou com o motivo): a tela mostra o motivo", r4.status_code == 502 and "HTTP 503" in r4.json().get("erro", ""), r4.text[:200])
         for l in res: print(l)
+    elif modo == "patrocinios_link_email":
+        # CAMP-PAT-LINK 04/12/2026 (site e Autentique FALSOS). Rafael: "gerou o link, envia sozinho por email? o correto é quando assina o
+        # contrato ja disparar sozinho ne?". Antes: a assinatura completa só mudava a etapa; o link de pagamento nunca ia por e-mail. Prova:
+        # todos assinaram → UM pedido novo_link+enviar_email (conferência pela tela manda na hora); de novo → nada; pago/Master → nada;
+        # configuração 0 → nada; site antigo (sem email_enviado) → aviso e não tenta de novo; site fora → 3 tentativas e para;
+        # botão "Enviar link de pagamento por e-mail" → enviar_link (site antigo: 409 com a frase).
+        init_db(); _aplicar_migracoes_real()
+        import json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, patrocinios as pt, autentique as au
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d, s.content, s.headers = code, dados, b"", {}
+            def json(s): return s._d
+        def reg(sid, **kw):
+            r = {"id": sid, "protocolo": f"CAMP-2026-{sid}", "recebida_em": "2026-12-01T12:00:00+00:00", "cota": "parceiro", "valor_anual": 12000, "modalidade": "mensal",
+                 "nome_marca": f"Empresa {sid}", "razao_social": "Ltda", "nome": "Ana", "email": f"ana{sid}@exemplo.com", "etapa": "contrato_enviado",
+                 "pagamentos": [], "meses_pagos": 0, "valor_pago": 0, "notas": [], "historico": [], "alterado_em": "2026-12-01T12:00:00+00:00"}
+            r.update(kw); return r
+        REGS = {1: reg(1), 2: reg(2, valor_pago=1000, etapa="pago"), 3: reg(3, cota="master", consulta=True), 4: reg(4), 5: reg(5), 6: reg(6), 7: reg(7)}
+        for r_ in REGS.values():
+            pt._gravar(c, r_)
+        for k, v in (("autentique.token", "tok-teste-1234567890abcdefghij"), ("autentique.ligado", "1"), ("wp.app_password", "xxxx")):
+            c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,?,0)", (k, v, k))
+        def doc(sid):
+            c.execute("INSERT INTO patrocinio_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao, criado_por) VALUES (?,?,?,?,?, 'pendente','adm')",
+                      (sid, f"doc{sid}", f"https://assina.ae/{sid}", "x", _j.dumps([{"public_id": f"a{sid}", "papel": "empresa"}])))
+        for sid in (1, 2, 3):
+            doc(sid)
+        c.commit()
+        au.consultar = lambda tk, did: [{"public_id": "a" + did[3:], "nome": "Ana", "email": "", "acao": "SIGN", "link": "x", "assinado_em": "2026-12-04 18:00:00", "recusado_em": ""}]
+        posts, modo_site = [], {"v": "novo"}
+        class H:
+            def get(s, path, params=None, **kw): return Resp(200, {"itens": []})
+            def post(s, path, json=None, **kw):
+                b_ = dict(json or {}); posts.append((path, b_)); sid = int(path.rstrip("/").rsplit("/", 1)[-1])
+                if b_.get("acao") in ("novo_link", "enviar_link"):
+                    if modo_site["v"] == "fora":
+                        return Resp(502, {"code": "x", "message": "erro"})
+                    if modo_site["v"] == "antigo":
+                        if b_["acao"] == "enviar_link":
+                            return Resp(400, {"code": "camp_valor", "message": "acao: novo_link ou consultar."})
+                        return Resp(200, {"ok": True, "registro": REGS[sid]})
+                    com = b_["acao"] == "enviar_link" or b_.get("enviar_email")
+                    return Resp(200, dict({"ok": True, "registro": REGS[sid]}, **({"email_enviado": True, "via": "simples"} if com else {})))
+                return Resp(200, {"ok": True, "registro": dict(REGS[sid], etapa=b_.get("etapa") or REGS[sid]["etapa"])})
+        class WPF:
+            h = H()
+        pt._wp = lambda: WPF()
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        links = lambda sid: [b_ for p_, b_ in posts if p_.endswith(f"/{sid}") and b_.get("acao") in ("novo_link", "enviar_link")]
+        r1 = x.post("/api/patrocinios/1/conferir-assinatura")
+        ver("todos assinaram (conferência pela tela): um pedido novo_link com enviar_email, na hora", r1.status_code == 200 and len(links(1)) == 1
+            and links(1)[0].get("enviar_email") is True and "foi por e-mail" in r1.json().get("mensagem", ""), (r1.status_code, r1.text[:300], links(1)))
+        ver("situação gravada: enviado (aparece no detalhe)", (r1.json().get("patrocinio") or {}).get("link_email", {}).get("situacao") == "enviado", r1.text[:300])
+        pt.mandar_links_pendentes(c, WPF()); x.post("/api/patrocinios/1/conferir-assinatura")
+        ver("de novo (rodada e conferência): nenhum segundo e-mail", len(links(1)) == 1, links(1))
+        pt.conferir_pendentes(c, WPF()); pt.mandar_links_pendentes(c, WPF())
+        ver("já pago: nada vai", not links(2), links(2))
+        ver("Master (combinar com a equipe): nada vai", not links(3), links(3))
+        c.execute("UPDATE configuracao SET valor='0' WHERE chave='patrocinios.link_apos_assinatura'"); c.commit()
+        doc(4); c.commit(); pt.conferir_pendentes(c, WPF()); pt.mandar_links_pendentes(c, WPF())
+        ver("configuração 0: assinado, mas nada vai (nem entra na fila)", not links(4) and not c.execute("SELECT 1 FROM patrocinio_link_email WHERE site_id=4").fetchone(), links(4))
+        c.execute("UPDATE configuracao SET valor='1' WHERE chave='patrocinios.link_apos_assinatura'"); c.commit()
+        modo_site["v"] = "antigo"
+        doc(5); c.commit(); pt.conferir_pendentes(c, WPF()); pt.mandar_links_pendentes(c, WPF()); pt.mandar_links_pendentes(c, WPF())
+        sit5 = c.execute("SELECT situacao, erro FROM patrocinio_link_email WHERE site_id=5").fetchone()
+        ver("site antigo (sem email_enviado): aviso e não tenta de novo", len(links(5)) == 1 and sit5 and sit5[0] == "site_antigo" and "1.61.8" in (sit5[1] or ""), (links(5), tuple(sit5 or ())))
+        r8 = x.post("/api/patrocinios/1", json={"acao": "enviar_link"})
+        ver("botão Enviar link de pagamento por e-mail, site antigo: 409 com a frase", r8.status_code == 409 and "não manda o link de pagamento por e-mail" in r8.text, (r8.status_code, r8.text[:200]))
+        modo_site["v"] = "fora"
+        doc(6); c.commit()
+        x.post("/api/patrocinios/6/conferir-assinatura")
+        for _ in range(5):
+            pt.mandar_links_pendentes(c, WPF())
+        sit6 = c.execute("SELECT situacao, tentativas FROM patrocinio_link_email WHERE site_id=6").fetchone()
+        ver("site fora: 3 tentativas e para (falhou)", len(links(6)) == 3 and sit6 and tuple(sit6) == ("falhou", 3), (len(links(6)), tuple(sit6 or ())))
+        modo_site["v"] = "novo"
+        r9 = x.post("/api/patrocinios/6", json={"acao": "enviar_link"})
+        ver("botão Enviar link de pagamento por e-mail: acao enviar_link e situação enviado", r9.status_code == 200 and links(6)[-1].get("acao") == "enviar_link"
+            and r9.json().get("email_enviado") is True and (r9.json().get("link_email") or {}).get("situacao") == "enviado", (r9.status_code, r9.text[:200]))
+        r10 = x.post("/api/patrocinios/7", json={"acao": "novo_link"})
+        ver("Gerar link (sem e-mail): resposta diz que não foi por e-mail", r10.status_code == 200 and r10.json().get("email_enviado") is False and len(links(7)) == 1 and "enviar_email" not in links(7)[-1], (r10.status_code, r10.text[:200], links(7)))
+        for l in res: print(l)
     elif modo == "patrocinios_vincular_autentique":
         # CAMP-PAT-VINCULAR 04/12/2026 (site e Autentique FALSOS). Rafael: "preciso trocar o contrato.. é esse o correto e ambos ja assinaram
         # https://painel.autentique.com.br/documentos/<id>". O painel só criava documento a partir do PDF. Prova: vincular pelo endereço grava o
@@ -28708,6 +28797,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · envio do contrato: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Patrocínios · envio do contrato: todas as verificações rodaram")
+print("Patrocínio de empresas · contrato assinado por todos: link de pagamento por e-mail, uma vez (nunca pago/Master; site antigo e site fora)")
+rc, out = rodar("patrocinios_link_email", f"{tmp}/patrocinios_link_email.db")
+if rc != 0: ok(False, f"teste patrocinios_link_email não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · link por e-mail: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 11, "Patrocínios · link por e-mail: todas as verificações rodaram")
 print("Patrocínio de empresas · usar documento já existente na Autentique: troca o contrato sem e-mail, anterior trocado, nota e Contrato assinado")
 rc, out = rodar("patrocinios_vincular_autentique", f"{tmp}/patrocinios_vincular_autentique.db")
 if rc != 0: ok(False, f"teste patrocinios_vincular_autentique não rodou -> {out[-1500:]}")

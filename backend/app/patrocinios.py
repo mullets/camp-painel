@@ -215,6 +215,7 @@ def rodada(force: bool = False) -> dict:
             return {"sem_site": True}
         out = coletar(con)
         out["autentique"] = conferir_pendentes(con)      # CAMP-PAT-AUTENTIQUE
+        out["links"] = mandar_links_pendentes(con)       # CAMP-PAT-LINK
         return out
     except Exception as e:  # noqa: BLE001
         registrar(logging.WARNING, "patrocinios_rodada", "Rodada dos patrocínios com problema", erro=type(e).__name__)
@@ -242,6 +243,7 @@ def _detalhe(r, con=None) -> dict:
     d.update(_linha(r))
     if con is not None:
         d["autentique"] = _aut_info(con, int(r["site_id"]))
+        d["link_email"] = _link_email_info(con, int(r["site_id"]))
     return d
 
 
@@ -350,7 +352,7 @@ def detalhe(sid: int, u: dict = Depends(auth.exige("admin"))) -> dict:
 class Mudanca(BaseModel):
     etapa: str | None = None
     nota: str | None = None
-    acao: str | None = None          # novo_link | consultar
+    acao: str | None = None          # novo_link | enviar_link | consultar
 
 
 @router.post("/{sid}")
@@ -365,7 +367,7 @@ def mudar(sid: int, b: Mudanca, u: dict = Depends(auth.exige("admin"))) -> dict:
             raise HTTPException(400, "Etapa desconhecida")
         if corpo.get("etapa") in ETAPAS_AUTO:
             raise HTTPException(400, f"“{ETAPAS[corpo['etapa']]}” é marcada pelo sistema (pagamento aberto / confirmado pelo Mercado Pago)")
-        if corpo.get("acao") and corpo["acao"] not in ("novo_link", "consultar"):
+        if corpo.get("acao") and corpo["acao"] not in ("novo_link", "enviar_link", "consultar"):
             raise HTTPException(400, "Ação desconhecida")
         if not corpo:
             raise HTTPException(400, "Nada para mudar")
@@ -376,15 +378,123 @@ def mudar(sid: int, b: Mudanca, u: dict = Depends(auth.exige("admin"))) -> dict:
             registrar(logging.WARNING, "patrocinios_site", "Chamada ao site falhou", site_id=int(sid), erro=type(e).__name__)
             raise HTTPException(502, "O site não respondeu agora: tente de novo em instantes") from e
         if resp.status_code >= 400:
+            if corpo.get("acao") == "enviar_link" and resp.status_code == 400 and str(_json(resp).get("code") or "") == "camp_valor":
+                raise HTTPException(409, MSG_SITE_SEM_LINK_EMAIL)
             raise _erro_site(resp)
         d = _json(resp)
         if isinstance(d.get("registro"), dict):
             _gravar(con, d["registro"])
             con.commit()
+        if corpo.get("acao") == "enviar_link":
+            if "email_enviado" not in d:
+                raise HTTPException(409, MSG_SITE_SEM_LINK_EMAIL)
+            if not d.get("email_enviado"):
+                raise HTTPException(502, "O link de pagamento existe, mas o e-mail não saiu agora: copie o link e mande, ou tente de novo.")
+            _link_email_marcar(con, int(sid), "enviado", via=str(d.get("via") or ""))
+            con.commit()
         registrar(logging.INFO, "patrocinios_mudanca", "Patrocínio atualizado pelo painel", site_id=int(sid), etapa=corpo.get("etapa") or "", acao=corpo.get("acao") or "")
-        return _detalhe(_um(con, sid), con)
+        x = _detalhe(_um(con, sid), con)
+        if corpo.get("acao") in ("novo_link", "enviar_link"):
+            x["email_enviado"] = bool(d.get("email_enviado"))
+        return x
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------- CAMP-PAT-LINK: link de pagamento por e-mail depois da assinatura
+# Rafael (04/12/2026): "o correto é quando assina o contrato ja disparar sozinho". Contrato 1.45 (site 1.61.8): POST /{id}
+# {acao: novo_link, enviar_email: true} ou {acao: enviar_link}; a resposta traz email_enviado/via. Fila em patrocinio_link_email:
+# entra quando _conferir_um vê todos assinados; cada rodada tenta (até 3 vezes). Site antigo (sem email_enviado): não tenta de novo.
+MSG_SITE_SEM_LINK_EMAIL = "O site ainda não manda o link de pagamento por e-mail: avise quem cuida do site (plugin da CAMP 1.61.8 ou mais novo). Copie o link e mande."
+LINK_EMAIL_MAX = 3
+ETAPAS_SEM_LINK = ("pago", "marca_aplicada", "ativa", "encerrada", "cancelada")
+
+
+def _link_email_marcar(con, sid: int, situacao: str, erro: str = "", via: str = "", somar: bool = False) -> None:
+    con.execute("INSERT OR IGNORE INTO patrocinio_link_email (site_id) VALUES (?)", (sid,))
+    con.execute("UPDATE patrocinio_link_email SET situacao=?, erro=?, via=COALESCE(NULLIF(?, ''), via), tentativas=tentativas+?,"
+                " enviado_em=CASE WHEN ?='enviado' THEN datetime('now') ELSE enviado_em END WHERE site_id=?",
+                (situacao, erro[:300] or None, via, 1 if somar else 0, situacao, sid))
+
+
+def _link_email_enfileirar(con, sid: int) -> None:
+    """Todos assinaram: põe na fila (uma vez por proposta; quem já está na fila ou já recebeu não entra de novo)."""
+    if _cfg(con, "patrocinios.link_apos_assinatura", "1").strip() != "1":
+        return
+    con.execute("INSERT OR IGNORE INTO patrocinio_link_email (site_id) VALUES (?)", (int(sid),))
+
+
+def _link_email_um(con, sid: int, wp) -> str:
+    """Pede ao site o link por e-mail. Devolve a situação gravada. Nunca levanta."""
+    r = con.execute("SELECT * FROM patrocinio WHERE site_id=?", (sid,)).fetchone()
+    d = json.loads(r["dados"]) if r and r["dados"] else {}
+    if not r or r["cota"] == "master" or d.get("consulta") or r["etapa"] in ETAPAS_SEM_LINK or (r["valor_pago"] or 0) > 0 or r["anonimizado"]:
+        _link_email_marcar(con, sid, "ignorado")
+        return "ignorado"
+    ass = d.get("assinatura") if isinstance(d.get("assinatura"), dict) else {}
+    cob = d.get("cobranca") if isinstance(d.get("cobranca"), dict) else {}
+    corpo = {"acao": "enviar_link"} if (ass.get("link") or (cob or {}).get("link")) else {"acao": "novo_link", "enviar_email": True}
+    corpo["autor_painel"] = "contrato assinado (painel)"
+    try:
+        resp = wp.h.post(f"{ROTA}/{sid}", json=corpo)
+    except Exception as e:  # noqa: BLE001
+        _link_email_marcar(con, sid, "pendente", erro=f"o site não respondeu ({type(e).__name__})", somar=True)
+        return "pendente"
+    j = _json(resp)
+    if resp.status_code >= 400:
+        if resp.status_code == 400 and corpo["acao"] == "enviar_link" and str(j.get("code") or "") == "camp_valor":
+            _link_email_marcar(con, sid, "site_antigo", erro=MSG_SITE_SEM_LINK_EMAIL)
+            return "site_antigo"
+        if str(j.get("code") or "") in ("camp_pat_pago", "camp_pat_consulta"):
+            _link_email_marcar(con, sid, "ignorado")
+            return "ignorado"
+        _link_email_marcar(con, sid, "pendente", erro=str(_erro_site(resp).detail), somar=True)
+        return "pendente"
+    if isinstance(j.get("registro"), dict):
+        _gravar(con, j["registro"])
+    if "email_enviado" not in j:
+        _link_email_marcar(con, sid, "site_antigo", erro=MSG_SITE_SEM_LINK_EMAIL)
+        return "site_antigo"
+    if not j.get("email_enviado"):
+        _link_email_marcar(con, sid, "pendente", erro="o link foi aberto, mas o e-mail não saiu", somar=True)
+        return "pendente"
+    _link_email_marcar(con, sid, "enviado", via=str(j.get("via") or ""))
+    return "enviado"
+
+
+def mandar_links_pendentes(con, wp=None) -> dict:
+    """Na rodada: manda os links da fila (até 3 tentativas cada). Nunca levanta."""
+    out = {"enviados": 0, "pendentes": 0, "falhas": 0}
+    try:
+        if _cfg(con, "patrocinios.link_apos_assinatura", "1").strip() != "1":
+            return out
+        fila = con.execute("SELECT site_id FROM patrocinio_link_email WHERE situacao='pendente' AND tentativas<? ORDER BY criado_em LIMIT 10", (LINK_EMAIL_MAX,)).fetchall()
+        wp = wp or (_wp() if fila else None)
+        for v in fila:
+            sid = int(v["site_id"])
+            sit = _link_email_um(con, sid, wp)
+            if sit == "pendente" and con.execute("SELECT tentativas FROM patrocinio_link_email WHERE site_id=?", (sid,)).fetchone()[0] >= LINK_EMAIL_MAX:
+                con.execute("UPDATE patrocinio_link_email SET situacao='falhou' WHERE site_id=?", (sid,))
+                sit = "falhou"
+            con.commit()
+            out["enviados" if sit == "enviado" else "falhas" if sit in ("falhou", "site_antigo") else "pendentes"] += 1 if sit != "ignorado" else 0
+            if sit in ("enviado", "falhou", "site_antigo"):
+                registrar(logging.INFO if sit == "enviado" else logging.WARNING, "patrocinios_link_email",
+                          "Link de pagamento enviado por e-mail depois da assinatura" if sit == "enviado" else "Link de pagamento não foi por e-mail depois da assinatura",
+                          site_id=sid, situacao=sit)
+    except Exception as e:  # noqa: BLE001
+        registrar(logging.WARNING, "patrocinios_link_email", "Envio dos links de pagamento com problema", erro=type(e).__name__)
+    return out
+
+
+def _link_email_info(con, sid: int) -> dict | None:
+    try:
+        v = con.execute("SELECT * FROM patrocinio_link_email WHERE site_id=?", (int(sid),)).fetchone()
+    except Exception:  # noqa: BLE001
+        return None
+    if not v:
+        return None
+    return {"situacao": v["situacao"], "tentativas": v["tentativas"], "erro": v["erro"] or "", "via": v["via"] or "", "enviado_em": v["enviado_em"] or ""}
 
 
 @router.get("/{sid}/arquivo/{tipo}")
@@ -646,6 +756,7 @@ def _conferir_um(con, v, wp=None) -> dict:
     if isinstance(d.get("registro"), dict):
         _gravar(con, d["registro"])
     con.execute("UPDATE patrocinio_autentique SET situacao='assinado', assinado_em=? WHERE id=?", (dia, v["id"]))
+    _link_email_enfileirar(con, sid)        # CAMP-PAT-LINK: a rodada (ou a conferência pela tela, logo abaixo) manda o link por e-mail
     con.commit()
     registrar(logging.INFO, "autentique_assinado", "Contrato do patrocínio assinado por todos na Autentique", site_id=sid)
     return {"situacao": "assinado", "assinado_em": dia, "mensagem": "Todos assinaram na Autentique: " + (
@@ -692,10 +803,23 @@ def conferir_assinatura(sid: int, u: dict = Depends(auth.exige("admin"))) -> dic
             con.execute("UPDATE patrocinio_autentique SET erro=?, conferido_em=datetime('now') WHERE id=?", (str(e)[:300], v["id"]))
             con.commit()
             raise HTTPException(502, str(e)) from e
+        if res.get("situacao") == "assinado":
+            res["mensagem"] += _link_email_agora(con, int(sid))
         res["patrocinio"] = _detalhe(_um(con, sid), con)
         return res
     finally:
         con.close()
+
+
+def _link_email_agora(con, sid: int) -> str:
+    """Conferência pela tela: manda o link da fila na hora (sem esperar a rodada). Frase para juntar à mensagem."""
+    v = con.execute("SELECT situacao FROM patrocinio_link_email WHERE site_id=? AND situacao='pendente'", (sid,)).fetchone()
+    if not v:
+        return ""
+    sit = _link_email_um(con, sid, _wp())
+    con.commit()
+    return {"enviado": " O link de pagamento foi por e-mail à empresa.", "site_antigo": " " + MSG_SITE_SEM_LINK_EMAIL,
+            "pendente": " O link de pagamento ainda não foi por e-mail: o painel tenta de novo na próxima busca."}.get(sit, "")
 
 
 class VinculoAutentique(BaseModel):
