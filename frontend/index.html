@@ -3035,6 +3035,7 @@ button.fin-cf-cel{cursor:pointer}button.fin-cf-cel:focus-visible,.fin-cf-nome:fo
 .pq-cfg .field{display:flex;flex-direction:column;gap:4px}
 @media (max-width:1200px){.pq-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.pq-grade.tres{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:820px){.pq-kpis,.pq-grade,.pq-grade.tres,.pq-ab,.pq-duas,.pq-cfg{grid-template-columns:1fr}}
+.aut-ass{margin:.5rem 0}.aut-ass-linha{display:flex;gap:.4rem;margin:.3rem 0}.aut-ass-linha input{flex:1;min-width:0}.aut-ass-sit{margin:.3rem 0 .3rem 1rem;font-size:.9em}
 </style>
 </head>
 <body>
@@ -12277,15 +12278,26 @@ document.addEventListener('keydown',e=>{if(e.key!=='Enter'||!e.target.matches)re
 document.addEventListener('change',e=>{const id=e.target&&e.target.id;if(id==='prod-tipo'){PROD.tipo=e.target.value;carregarProducoes()}else if(id==='prod-etapa'){PROD.etapa=e.target.value;carregarProducoes()}});
 {let tq;document.addEventListener('input',e=>{if(e.target&&e.target.id==='prod-q'){clearTimeout(tq);tq=setTimeout(()=>{PROD.q=e.target.value.trim();carregarProducoes()},300)}})}
 /* CAMP-PAT-AUTENTIQUE (23/11/2026, Rafael: "sim, igual da doação no autentique"): contrato do patrocínio pela Autentique (mesmo token da doação). */
+/* CAMP-AUT-ASSINANTES: quem assina pelo outro lado, por e-mail (a Autentique manda o pedido a cada pessoa). Dados só em value de input, escapados. */
+function autAssLinha(nome,email){return `<div class="aut-ass-linha"><input type="text" class="aut-ass-nome" placeholder="Nome" maxlength="120" aria-label="Nome de quem assina" value="${escHtml(nome||'')}"><input type="email" class="aut-ass-email" placeholder="e-mail" maxlength="200" aria-label="E-mail de quem assina" value="${escHtml(email||'')}"><button type="button" class="btn sm" data-aut-ass="remover" aria-label="Remover quem assina">×</button></div>`}
+function autAssinantesHTML(id,titulo,nome,email){return `<div class="aut-ass" id="${id}"><b>${escHtml(titulo)}</b><div class="aut-ass-lista">${autAssLinha(nome,email)}</div>
+  <div class="act"><button type="button" class="btn sm" data-aut-ass="adicionar">+ Adicionar quem assina</button></div><p class="help">A Autentique manda o e-mail de assinatura a cada pessoa (até 5).</p></div>`}
+function autLerAssinantes(id){const box=document.getElementById(id);if(!box)return null;
+  return [...box.querySelectorAll('.aut-ass-linha')].map(l=>({nome:(l.querySelector('.aut-ass-nome')||{}).value?.trim()||'',email:(l.querySelector('.aut-ass-email')||{}).value?.trim()||''})).filter(x=>x.nome||x.email)}
+function autListaHTML(a){const l=(a&&a.lista)||[];if(!l.length)return '';
+  let n=0;return `<ul class="aut-ass-sit">${l.map(x=>`<li>${x.papel==='camp'?'CAMP':'Pessoa '+(++n)+' de fora'}: ${x.assinado_em?'assinou em '+escHtml(patData(x.assinado_em)):x.recusado_em?'<span class="tag r">recusou</span>':'<span class="tag a">falta assinar</span>'}</li>`).join('')}</ul>`}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-aut-ass]');if(!b)return;const box=b.closest('.aut-ass');if(!box)return;const lista=box.querySelector('.aut-ass-lista');
+  if(b.dataset.autAss==='adicionar'){if(lista.querySelectorAll('.aut-ass-linha').length>=5){toast('No máximo 5 pessoas assinando.');return}lista.insertAdjacentHTML('beforeend',autAssLinha('',''));lista.lastElementChild.querySelector('input')?.focus()}
+  else{const l=b.closest('.aut-ass-linha');if(lista.querySelectorAll('.aut-ass-linha').length>1)l.remove();else l.querySelectorAll('input').forEach(i=>i.value='')}});
 function patContratoHTML(x){const A=(PAT.d&&PAT.d.autentique)||{},a=x.autentique,fechado=['encerrada','cancelada'].includes(x.etapa);
   const sit=a?`<p><span class="tag ${a.situacao==='assinado'?'g':a.situacao==='recusado'?'r':'a'}">${escHtml(a.situacao_nome)}</span> <small>${a.assinantes?`${a.assinaram} de ${a.assinantes} assinaram`:''}${a.assinado_em?` · em ${escHtml(patData(a.assinado_em))}`:''}${a.erro?` · ${escHtml(a.erro)}`:''}</small></p>
-    <div class="act">${a.situacao!=='assinado'?'<button type="button" class="btn" data-pat-acao="conferir_aut" data-trabalhando="Conferindo…">Conferir assinatura agora</button>':`<a class="btn" href="/api/patrocinios/${x.id}/contrato-assinado" download>Baixar contrato assinado</a>`}</div>`:'';
+    ${autListaHTML(a)}<div class="act">${a.situacao!=='assinado'?'<button type="button" class="btn" data-pat-acao="conferir_aut" data-trabalhando="Conferindo…">Conferir assinatura agora</button>':`<a class="btn" href="/api/patrocinios/${x.id}/contrato-assinado" download>Baixar contrato assinado</a>`}</div>`:'';
   const env=x.contrato_enviado_em?`<p class="help">Contrato enviado em ${escHtml(patData(x.contrato_enviado_em))}${x.contrato_prazo?` · assinar até ${escHtml(patData(x.contrato_prazo))}`:''}.</p>`:'';
   if(fechado)return `<div class="panel cob-previa"><b>Contrato</b>${env}${sit}</div>`;
   const podePag=!x.consulta&&!x.valor_pago,reenv=!!(a&&a.link&&['criado','pendente'].includes(a.situacao));
   return `<div class="panel cob-previa pat-contrato"><b>Contrato para assinatura</b>${env}${sit}
   ${reenv?`<p class="help">O contrato já está na Autentique. <b>Reenviar e-mail de assinatura</b> manda à empresa o mesmo link, sem criar outro documento (o prazo e o link de pagamento abaixo valem também).</p>`:''}
-  ${A.ativo?`<label class="field">PDF do contrato (vai para a Autentique; até ${Math.round((A.max_pdf||5242880)/1048576)} MB)<input type="file" id="pat-pdf" accept="application/pdf,.pdf"></label><p class="help">Ou cole um link já pronto:</p>`:'<p class="help">A Autentique está desligada ou sem o token (Doações de acervo → Assinatura eletrônica): cole o link do contrato.</p>'}
+  ${A.ativo?`<label class="field">PDF do contrato (vai para a Autentique; até ${Math.round((A.max_pdf||5242880)/1048576)} MB)<input type="file" id="pat-pdf" accept="application/pdf,.pdf"></label>${autAssinantesHTML('pat-ass','Quem assina pela empresa (com o PDF)',x.nome,x.email)}<p class="help">Ou cole um link já pronto:</p>`:'<p class="help">A Autentique está desligada ou sem o token (Doações de acervo → Assinatura eletrônica): cole o link do contrato.</p>'}
   <label class="field">Link do contrato para assinatura${A.ativo?' (opcional)':''}<input id="pat-clink" type="url" placeholder="https://" maxlength="500"></label>
   <label class="field">Assinar até (opcional)<input id="pat-prazo" type="date"></label>
   ${podePag?'<label class="conf-opcao"><input type="checkbox" id="pat-compag"><span><b>Mandar o link de pagamento no mesmo e-mail</b><small>Abre o pagamento no Mercado Pago (à vista ou 12 meses, como a empresa escolheu) e o link vai junto do contrato.</small></span></label>':''}
@@ -12301,7 +12313,7 @@ async function patEnviarContrato(id,btn,reenviar){if(reenviar){const prazo=(docu
   const f=(document.getElementById('pat-pdf')||{}).files?.[0],link=((document.getElementById('pat-clink')||{}).value||'').trim(),prazo=(document.getElementById('pat-prazo')||{}).value||'',pag=!!(document.getElementById('pat-compag')||{}).checked;
   if(!f&&!link){toast('Anexe o PDF do contrato ou cole o link para assinatura');return}
   const corpo={prazo:prazo||null,pagamento:pag};
-  try{if(f){if(f.size>((PAT.d&&PAT.d.autentique&&PAT.d.autentique.max_pdf)||5242880)){toast('O PDF passa de 5 MB, o limite do plano grátis da Autentique.');return}corpo.pdf_base64=await doaLerBase64(f);corpo.pdf_nome=f.name}else corpo.contrato_link=link}catch(e){toast(e.message);return}
+  try{if(f){if(f.size>((PAT.d&&PAT.d.autentique&&PAT.d.autentique.max_pdf)||5242880)){toast('O PDF passa de 5 MB, o limite do plano grátis da Autentique.');return}corpo.pdf_base64=await doaLerBase64(f);corpo.pdf_nome=f.name;const ass=autLerAssinantes('pat-ass');if(ass&&ass.length)corpo.assinantes=ass}else corpo.contrato_link=link}catch(e){toast(e.message);return}
   if(btn)btn.disabled=true;
   try{const r=await API('/api/patrocinios/'+id+'/enviar-contrato',{method:'POST',body:JSON.stringify(corpo)});limparAlteracoes&&limparAlteracoes('drawer');patDrawer(r.patrocinio);toast(r.mensagem);carregarPatrocinios()}catch(e){toast(e.message)}finally{if(btn)btn.disabled=false}}
 async function patAbrir(id){try{patDrawer(await API('/api/patrocinios/'+id))}catch(e){toast(e.message)}}
@@ -12414,7 +12426,7 @@ function doaDrawer(x){const et=(DOA.d&&DOA.d.etapas)||{},auto=(DOA.d&&DOA.d.etap
   <p class="help">“Cobrança enviada” e “Contribuição paga” o sistema marca sozinho. Para “Contrato assinado pelas partes”, informe antes a data em que as duas partes assinaram.</p>
   ${campo('contrato','Link do contrato para assinatura',x.contrato_link,'url',' placeholder="https://" maxlength="500" autocomplete="off" spellcheck="false"')}
   <p class="help">${DOA.d&&DOA.d.autentique&&DOA.d.autentique.ativo?'Ou anexe o PDF em Enviar contrato para assinatura: o painel cria o contrato na Autentique. ':''}Clicksign, D4Sign, gov.br, DocuSign… Clique em Salvar para guardar.${x.contrato_link?` <a href="${escHtml(x.contrato_link)}" target="_blank" rel="noopener noreferrer">Abrir o contrato</a>`:''}${x.contrato_enviado_em?` · enviado para assinatura em ${escHtml(fmtDataHora(x.contrato_enviado_em))}`:''}</p>
-  ${au?`<div class="panel cob-previa"><b>Assinatura eletrônica (Autentique)</b><br><small>${escHtml(au.situacao_nome)} · ${escHtml(String(au.assinaram))} de ${escHtml(String(au.assinantes))} assinaram${au.assinado_em?' · assinado em '+escHtml(doaData(au.assinado_em)):''}${au.conferido_em?' · conferido '+escHtml(fmtQuandoCurto(au.conferido_em)):''}</small>${au.erro?`<br><small><span class="tag r">erro</span> ${escHtml(au.erro)}</small>`:''}${au.situacao==='pendente'?'<div class="act"><button type="button" class="btn" data-doa-acao="conferir-assinatura" data-trabalhando="Conferindo…">Conferir assinatura agora</button></div>':''}</div>`:''}
+  ${au?`<div class="panel cob-previa"><b>Assinatura eletrônica (Autentique)</b><br><small>${escHtml(au.situacao_nome)} · ${escHtml(String(au.assinaram))} de ${escHtml(String(au.assinantes))} assinaram${au.assinado_em?' · assinado em '+escHtml(doaData(au.assinado_em)):''}${au.conferido_em?' · conferido '+escHtml(fmtQuandoCurto(au.conferido_em)):''}</small>${autListaHTML(au)}${au.erro?`<br><small><span class="tag r">erro</span> ${escHtml(au.erro)}</small>`:''}${au.situacao==='pendente'?'<div class="act"><button type="button" class="btn" data-doa-acao="conferir-assinatura" data-trabalhando="Conferindo…">Conferir assinatura agora</button></div>':''}</div>`:''}
   ${campo('assinado','Data em que as duas partes assinaram',x.assinado_em,'date')}
   ${campo('valor','Contribuição acordada no contrato (R$, mínimo 1.000)',x.valor||'','number',' min="1000" step="0.01" inputmode="decimal"')}
   ${x.valor_proposto_fmt?`<p class="help">Valor proposto pela pessoa no formulário: <b>${escHtml(x.valor_proposto_fmt)}</b></p>`:''}
@@ -12652,7 +12664,7 @@ async function doaEnviarContrato(id,box){const x=(DOA.d&&DOA.d.itens||[]).find(i
   /* CAMP-AUTENTIQUE: com a Autentique ligada e com token, o contrato pode ir como PDF (o painel cria o documento lá e o link dela vai no TR30) */
   const linkHtml=`<a href="${escHtml(link)}" target="_blank" rel="noopener noreferrer">${escHtml(link)}</a>`;
   const modoHtml=comPdf?`<div class="conf-opcoes" role="radiogroup" aria-label="Como vai o contrato"><label class="conf-opcao"><input type="radio" name="doa-env-modo" value="pdf"${linkOk?'':' checked'}><span><b>Anexar o PDF do contrato</b><small>O painel cria o contrato na Autentique e o link de assinatura vai neste e-mail. Só PDF, até ${escHtml(String(Math.round(maxPdf/1048576)))} MB. Quando todos assinarem, a etapa muda sozinha.</small></span></label>
-  <input id="doa-env-pdf" class="doa-env-pdf" type="file" accept="application/pdf,.pdf" aria-label="PDF do contrato">
+  <input id="doa-env-pdf" class="doa-env-pdf" type="file" accept="application/pdf,.pdf" aria-label="PDF do contrato">${autAssinantesHTML('doa-ass','Quem assina pela doação (com o PDF)',x.nome,x.email)}
   <label class="conf-opcao"><input type="radio" name="doa-env-modo" value="link"${linkOk?' checked':' disabled'}><span><b>Usar o link colado</b><small>${linkOk?linkHtml:'Para usar um link, cole no campo Link do contrato para assinatura.'}</small></span></label></div>`:'';
   const html=`<div class="doa-envio"><p><b>Para:</b> ${escHtml(x.nome||'—')} · <span class="mono">${escHtml(x.email||'sem e-mail')}</span></p>
   <div class="panel cob-previa"><b>E-mail 1 · Contrato para assinatura</b> <small>(TR30, pelo Sender)</small><br><small>${comPdf?'':'Link: '+linkHtml}${valor?(comPdf?'':' · ')+'valor combinado '+escHtml(doaBRL(valor)):''}</small>${modoHtml}
@@ -12667,7 +12679,7 @@ async function doaEnviarContrato(id,box){const x=(DOA.d&&DOA.d.itens||[]).find(i
         if(!f)throw new Error('Escolha o PDF do contrato (ou use o link colado).');
         if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf')throw new Error('Anexe o contrato em PDF.');
         if(f.size>maxPdf)throw new Error(`O PDF passa de ${Math.round(maxPdf/1048576)} MB, o limite do plano grátis da Autentique: diminua o arquivo ou cole o link.`);
-        corpo.pdf_base64=await doaLerBase64(f);corpo.pdf_nome=f.name}
+        corpo.pdf_base64=await doaLerBase64(f);corpo.pdf_nome=f.name;const ass=autLerAssinantes('doa-ass');if(ass&&ass.length)corpo.assinantes=ass}
       else corpo.contrato_link=link;
       return API('/api/doacoes-acervo/'+id+'/enviar-contrato',{method:'POST',body:JSON.stringify(corpo)})}});
   if(!(r&&r.resultado))return;const o=r.resultado;limparAlteracoes&&limparAlteracoes('drawer');doaDrawer(o.doacao);carregarDoacoes();
