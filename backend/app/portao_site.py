@@ -20,6 +20,7 @@ import os
 import threading
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -79,7 +80,8 @@ def lote() -> int:
 
 
 def _hhmm(ts: float) -> str:
-    return datetime.fromtimestamp(ts).strftime("%H:%M")
+    """Hora de São Paulo (o servidor roda em UTC: a mensagem "pausados até 14:05" tem de bater com o relógio da equipe)."""
+    return datetime.fromtimestamp(ts, ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
 
 
 def estado() -> dict:
