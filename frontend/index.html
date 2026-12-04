@@ -12290,7 +12290,10 @@ function patContratoHTML(x){const A=(PAT.d&&PAT.d.autentique)||{},a=x.autentique
   <label class="field">Assinar até (opcional)<input id="pat-prazo" type="date"></label>
   ${podePag?'<label class="conf-opcao"><input type="checkbox" id="pat-compag"><span><b>Mandar o link de pagamento no mesmo e-mail</b><small>Abre o pagamento no Mercado Pago (à vista ou 12 meses, como a empresa escolheu) e o link vai junto do contrato.</small></span></label>':''}
   <p class="help">O site manda o e-mail à empresa (modelo TR33 do Sender; sem ID, sai um e-mail simples). Quando todos assinam na Autentique, o patrocínio passa a “Contrato assinado” sozinho.</p>
-  <div class="act">${reenv?'<button type="button" class="btn" data-pat-acao="reenviar_contrato" data-trabalhando="Enviando…">Reenviar e-mail de assinatura</button>':''}<button type="button" class="btn pri" data-pat-acao="enviar_contrato" data-trabalhando="Enviando…">Enviar contrato para assinatura</button></div></div>`}
+  <div class="act">${reenv?'<button type="button" class="btn" data-pat-acao="reenviar_contrato" data-trabalhando="Enviando…">Reenviar e-mail de assinatura</button>':''}<button type="button" class="btn pri" data-pat-acao="enviar_contrato" data-trabalhando="Enviando…">Enviar contrato para assinatura</button></div>
+  ${A.ativo?`<details class="pat-vincular"><summary>Usar documento já existente na Autentique</summary><p class="help">Troca o contrato desta proposta por um documento que já está na Autentique (por exemplo, assinado fora do painel). Nenhum e-mail vai para a empresa e nada é apagado na Autentique; se todos já assinaram, o patrocínio passa a “Contrato assinado”.</p>
+  <label class="field">Endereço ou código do documento na Autentique<input id="pat-autdoc" type="text" placeholder="https://painel.autentique.com.br/documentos/…" maxlength="200"></label>
+  <div class="act"><button type="button" class="btn" data-pat-acao="vincular_aut" data-trabalhando="Vinculando…">Vincular</button></div></details>`:''}</div>`}
 async function patEnviarContrato(id,btn,reenviar){if(reenviar){const prazo=(document.getElementById('pat-prazo')||{}).value||'',pag=!!(document.getElementById('pat-compag')||{}).checked;
     if(btn)btn.disabled=true;
     try{const r=await API('/api/patrocinios/'+id+'/enviar-contrato',{method:'POST',body:JSON.stringify({reenviar_autentique:true,prazo:prazo||null,pagamento:pag})});limparAlteracoes&&limparAlteracoes('drawer');patDrawer(r.patrocinio);toast(r.mensagem);carregarPatrocinios()}catch(e){toast(e.message)}finally{if(btn)btn.disabled=false}
@@ -12336,6 +12339,8 @@ document.addEventListener('click',async e=>{const t=e.target;if(!t.closest)retur
   if(a==='consultar'){patMudar(id,{acao:'consultar'},'Situação do pagamento consultada');return}
   if(a==='enviar_contrato'){patEnviarContrato(id,ac);return}
   if(a==='reenviar_contrato'){patEnviarContrato(id,ac,true);return}
+  if(a==='vincular_aut'){const doc=((document.getElementById('pat-autdoc')||{}).value||'').trim();if(!doc){toast('Cole o endereço do documento na Autentique');return}
+    ac.disabled=true;try{const r=await API('/api/patrocinios/'+id+'/vincular-autentique',{method:'POST',body:JSON.stringify({documento:doc})});limparAlteracoes&&limparAlteracoes('drawer');patDrawer(r.patrocinio);toast(r.mensagem);carregarPatrocinios()}catch(err){toast(err.message)}ac.disabled=false;return}
   if(a==='conferir_aut'){ac.disabled=true;try{const r=await API('/api/patrocinios/'+id+'/conferir-assinatura',{method:'POST'});patDrawer(r.patrocinio);toast(r.mensagem);carregarPatrocinios()}catch(err){toast(err.message)}ac.disabled=false;return}
   if(a==='novo_link'){patMudar(id,{acao:'novo_link'},'Link de pagamento aberto: copie e mande junto com o contrato ou depois da assinatura');return}
   if(a==='salvar'){const x=(PAT.d&&PAT.d.itens||[]).find(i=>String(i.id)===String(id))||{};const sel=(document.getElementById('pat-etapa-sel')||{}).value||'',nota=((document.getElementById('pat-nota')||{}).value||'').trim(),c={};if(sel&&sel!==x.etapa)c.etapa=sel;if(nota)c.nota=nota;if(!Object.keys(c).length){toast('Nada para salvar');return}patMudar(id,c,'Patrocínio atualizado')}});
