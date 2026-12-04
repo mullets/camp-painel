@@ -4,7 +4,7 @@ Este é o ponto de entrada de TODOS os contratos entre os sistemas CAMP. Cada re
 Regra de ouro: **mudou um campo, subiu a versão do contrato e atualizou os exemplos no mesmo commit.** Campo novo é sempre OPCIONAL
 (a versão antiga do outro lado precisa continuar funcionando). Detalhes que ainda não foram promovidos para cá continuam nos documentos citados.
 
-Versão deste documento: **1.43 (02/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
+Versão deste documento: **1.44 (04/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
 Board oficial para tickets transversais: **"Camp todos sistemas"** (Trello). Os boards "CAMP Vision 2", "CAMP Estações" e "CAMP Acervos — Painel" são históricos.
 
 ## 1. Mapa dos sistemas
@@ -382,6 +382,10 @@ Autenticação: Application Password do WordPress (painel → site). Rotas do si
   - LGPD: `/painel/pessoa/apagar` e a retenção do site anonimizam (`nome`, `empresa`, `email`, `whatsapp`, `instituicao` → "(apagado)"; textos livres vazios; anexos apagados; `anonimizado`=true), simular por padrão. No painel, apagar pessoa anonimiza os pedidos dela (tipo, casa e etapa ficam) e apaga as fotos guardadas; pedido que chega `anonimizado` não traz dado pessoal.
   - Etapa (`novo`, `em_conversa`, `orcamento_enviado`, `fechado`, `recusado`, `arquivado`), responsável e notas: só no painel (o site não guarda). Busca a cada `producoes.coleta_min` (10; 0 desliga) e em "Sincronizar agora". Site sem as rotas (404): aviso "atualize o site (plugin da CAMP 1.61.0 ou mais novo)", sem erro.
   - E-mails: do site por enquanto; com Sender, TR40 (confirmação ao público) e TR41 (aviso à equipe). Semente: 14 casas publicadas, `autorizacao` pendente, `eventos` nao_autorizado. SEO/OG das páginas das casas: sem mudança de contrato.
+- **NOVO 1.44** (Patrocínio: recusa do Mercado Pago com o motivo, 04/12/2026; Rafael: "Gerar link de pagamento" da cota em 12 meses falhava sempre com "tente de novo em instantes", e depois todo envio ao site dava erro; site plugin 1.61.6, PR #277 do camp-wordpress; painel `app/patrocinios.py` e `app/portao_site.py`, sem migração). OPCIONAL dos dois lados.
+  - `POST /painel/patrocinios/{id}` (`acao: novo_link`) e `POST /painel/patrocinios/{id}/enviar-contrato` (com `pagamento`): o Mercado Pago recusou (4xx) → **422 `camp_mp_recusou`**, com o motivo do MP na `message` (status, message, error, cause; e-mail mascarado; nunca chave). MP fora ou sem resposta → 502 `camp_mp_falhou`, agora também com o motivo (`(HTTP nnn: …)`). Site antigo: só 502 `camp_mp_falhou`, sem motivo (o painel mostra a frase genérica).
+  - A tentativa que falha fica no histórico da proposta ("tentativa de envio do contrato falhou: …"). A chave de idempotência da assinatura passa a ser por corpo (`camp-pat-<id>-<hash>`), para "Gerar novo link" abrir de fato outra assinatura.
+  - Lado do painel: 5xx com corpo JSON cujo `code` começa com `camp_` é erro do plugin (MP/Sender), não site fora: não abre o disjuntor do portão. "Reenviar e-mail de assinatura" (`enviar-contrato` com `reenviar_autentique: true`, campo novo do painel) manda o link do documento que já está na Autentique, sem criar outro.
 
 ## 7. Versionamento e exemplos
 

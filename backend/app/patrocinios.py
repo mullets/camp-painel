@@ -301,8 +301,10 @@ def _erro_site(r) -> HTTPException:
         return HTTPException(502, msg or "O e-mail não saiu agora. Tente de novo em instantes.")
     if cod == "camp_valor":
         return HTTPException(400, msg or "O site recusou os dados.")
+    if cod == "camp_mp_recusou":   # CAMP-PAT-MP (contrato 1.44): o MP recusou o pedido; tentar de novo igual não resolve
+        return HTTPException(422, _txt(d.get("message"), 600) or "O Mercado Pago recusou o pagamento: confira os dados da proposta.")
     if cod == "camp_mp_falhou":
-        return HTTPException(502, "O Mercado Pago não abriu o pagamento agora. Tente de novo em instantes.")
+        return HTTPException(502, _txt(d.get("message"), 600) if "(HTTP" in msg else "O Mercado Pago não abriu o pagamento agora. Tente de novo em instantes.")
     return HTTPException(502, f"O site respondeu {r.status_code}")
 
 
@@ -427,6 +429,7 @@ class EnvioContrato(BaseModel):
     pagamento: bool = False
     pdf_base64: str | None = None
     pdf_nome: str | None = None
+    reenviar_autentique: bool = False   # CAMP-PAT-REENVIO: manda o e-mail com o documento que já está na Autentique (não cria outro)
 
 
 def _pdf_do_corpo(con, b: EnvioContrato) -> bytes:
@@ -467,6 +470,18 @@ def _criar_na_autentique(con, r, pdf: bytes, nome_arq: str, ator: str) -> dict:
     con.commit()                                  # o documento existe na Autentique: fica guardado mesmo se o e-mail falhar (reaproveita)
     registrar(logging.INFO, "autentique_criar", "Contrato do patrocínio criado na Autentique", site_id=sid)
     return {"linha": cur.lastrowid, "id": d["id"], "link": d["link"], "reaproveitado": False}
+
+
+def _doc_aut_existente(con, sid: int) -> dict | None:
+    """CAMP-PAT-REENVIO: o documento mais novo desta proposta na Autentique ainda esperando assinatura (criado ou pendente), com link."""
+    try:
+        v = con.execute("SELECT id, documento_id, link FROM patrocinio_autentique WHERE site_id=? AND situacao IN ('criado','pendente') AND link<>'' ORDER BY id DESC LIMIT 1",
+                        (int(sid),)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 247)
+        return None
+    if not v or not RE_LINK.match(v["link"] or ""):
+        return None
+    return {"linha": v["id"], "id": v["documento_id"], "link": v["link"], "reaproveitado": True}
 
 
 def _aut_info(con, sid: int) -> dict | None:
@@ -545,8 +560,13 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
         r = _um(con, sid)
         if not _tem_site(con):
             raise HTTPException(409, "Falta a senha do site (Application Password) em Configurações")
+        doc_aut = None
+        if b.reenviar_autentique and not b.pdf_base64:
+            doc_aut = _doc_aut_existente(con, sid)
+            if not doc_aut:
+                raise HTTPException(409, "Esta proposta não tem contrato na Autentique esperando assinatura: anexe o PDF ou cole o link. Nada foi enviado.")
         pdf = _pdf_do_corpo(con, b) if b.pdf_base64 else None
-        link = "" if pdf else (b.contrato_link or "").strip()
+        link = doc_aut["link"] if doc_aut else ("" if pdf else (b.contrato_link or "").strip())
         if not pdf and not link:
             raise HTTPException(400, "Informe o link do contrato para assinatura" + (" ou anexe o PDF do contrato" if aut.ativo(con) else ""))
         if not pdf and (not RE_LINK.match(link) or len(link) > 500):
@@ -555,7 +575,6 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
         if prazo and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", prazo):
             raise HTTPException(400, "Prazo para assinar: uma data (AAAA-MM-DD)")
         ator = (u or {}).get("email") or "painel"
-        doc_aut = None
         if pdf:
             doc_aut = _criar_na_autentique(con, r, pdf, b.pdf_nome or "", ator)
             link = doc_aut["link"]
@@ -584,7 +603,8 @@ def enviar_contrato(sid: int, b: EnvioContrato, u: dict = Depends(auth.exige("ad
             con.execute("UPDATE patrocinio_autentique SET situacao='pendente' WHERE id=?", (doc_aut["linha"],))
         con.commit()
         via = "pelo Sender (TR33)" if d.get("via") == "sender" else "como e-mail simples (o modelo TR33 ainda não tem ID no Sender)"
-        msg = ("Contrato criado na Autentique e e-mail com o link de assinatura enviado " if doc_aut else "E-mail do contrato enviado ") + via + (
+        msg = (("E-mail com o link de assinatura (o mesmo documento da Autentique) enviado " if doc_aut.get("reaproveitado") else "Contrato criado na Autentique e e-mail com o link de assinatura enviado ")
+               if doc_aut else "E-mail do contrato enviado ") + via + (
             ", com o link de pagamento." if d.get("link_pagamento") else ".")
         registrar(logging.INFO, "patrocinios_contrato", "Contrato do patrocínio enviado pelo painel", site_id=int(sid), autentique=bool(doc_aut), pagamento=bool(b.pagamento))
         return {"mensagem": msg, "patrocinio": _detalhe(_um(con, sid), con)}

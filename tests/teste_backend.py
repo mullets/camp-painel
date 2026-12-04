@@ -45,7 +45,8 @@ MODOS_RAPIDOS |= {"ingressos_por_pessoa"}   # CAMP-INGRESSOS 20/11/2026: lista d
 MODOS_RAPIDOS |= {"fila_nome_fundo"}   # 19/11/2026: nome do arquiteto (fundo) ao lado do código nas linhas da Home
 MODOS_RAPIDOS |= {"emkt_sender"}   # 18/11/2026 CAMP-SENDER: quem aceita e-mails da CAMP (lista do site, situação no Sender, filtros; contrato 1.15; linha própria)
 MODOS_RAPIDOS |= {"patrocinios_autentique"}   # CAMP-PAT-AUTENTIQUE 23/11/2026: contrato do patrocínio pela Autentique (site e Autentique falsos; contrato 1.32)
-MODOS_RAPIDOS |= {"patrocinios_envio_falha"}   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
+MODOS_RAPIDOS |= {"patrocinios_envio_falha"}
+MODOS_RAPIDOS |= {"patrocinios_reenvio_portao"}   # CAMP-PAT-REENVIO 04/12/2026: erro do plugin não pausa o site; reenviar com o documento da Autentique; recusa do MP com o motivo   # CAMP-PAT-ENVIO 04/12/2026: envio do contrato sem resposta do site (pausado, rede, tempo esgotado confirmado)
 MODOS_RAPIDOS |= {"rouanet_projeto"}   # CAMP-ROUANET 24/11/2026: orçamento do projeto PRONAC 2613864, item e nota fiscal nas despesas, notas da CAMP para o projeto, DRE sem contar duas vezes, prestação de contas (linha própria)
 MODOS_RAPIDOS |= {"financeiro_contas_fixas"}   # CAMP-FIN 24/11/2026: aluguel, pessoal e contas fixas (categorias, DRE, casar com o Mercado Pago, situação do mês, projeção, privacidade, LGPD; linha própria)
 MODOS_RAPIDOS |= {"financeiro_inteligencia"}   # CAMP-FIN 24/11/2026: inteligência do Financeiro (regras aprendidas, alertas, recorrentes, projeção, busca natural, leitura desligada; linha própria)
@@ -24148,6 +24149,81 @@ def filho(modo):
         from zoneinfo import ZoneInfo as _Z
         ver("hora da pausa no fuso de São Paulo", hh == _dtm.now(_Z("America/Sao_Paulo")).strftime("%H:%M"), hh)
         for l in res: print(l)
+    elif modo == "patrocinios_reenvio_portao":
+        # CAMP-PAT-REENVIO 04/12/2026 (site e Autentique FALSOS). Rafael: "Gerar link de pagamento" falhou (MP recusou a assinatura, o site
+        # respondia 502 camp_mp_falhou) e depois TUDO dava erro (SitePausado): o portão lia o 502 do plugin como site fora e abria o disjuntor.
+        # O contrato ficou criado na Autentique sem o e-mail sair. Prova: 5xx JSON com code camp_* não abre o disjuntor (5xx comum abre); o corpo
+        # continua legível; "Reenviar e-mail de assinatura" usa o documento que já existe (não cria outro) e o marca pendente; sem documento → 409;
+        # recusa do MP (422 camp_mp_recusou) chega à tela com o motivo, sem "tente de novo em instantes".
+        init_db(); _aplicar_migracoes_real()
+        import httpx as _hx, json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, patrocinios as pt, portao_site as ps, autentique as au
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        os.environ["CAMP_SITE_PAUSA_MS"] = "0"; os.environ["CAMP_SITE_DISJUNTOR"] = "1"; ps.esquecer_cfg(); ps.retomar()
+        est = {"resp": None}
+        cli = _hx.Client(base_url="https://site.falso", transport=ps.TransporteSite(_hx.MockTransport(lambda req: est["resp"])))
+        est["resp"] = _hx.Response(502, json={"code": "camp_mp_falhou", "message": "O Mercado Pago não abriu a assinatura agora (HTTP 503: x).", "data": {"status": 502}})
+        r = cli.post("/wp-json/camp/v1/painel/patrocinios/1", json={"acao": "novo_link"})
+        e1 = ps.estado()
+        ver("502 do plugin (code camp_mp_falhou): disjuntor fica fechado", not e1["disjuntor_aberto"], e1)
+        ver("o corpo da resposta continua legível depois da conferência", r.status_code == 502 and r.json().get("code") == "camp_mp_falhou", r.text[:200])
+        est["resp"] = _hx.Response(503, json={"code": "camp_pat_email_falhou", "message": "x"})
+        cli.post("/wp-json/camp/v1/painel/patrocinios/1/enviar-contrato", json={})
+        ver("503 do plugin (camp_pat_email_falhou): disjuntor fica fechado", not ps.estado()["disjuntor_aberto"], ps.estado())
+        est["resp"] = _hx.Response(502, text="<html>Bad Gateway</html>", headers={"content-type": "text/html"})
+        cli.post("/wp-json/camp/v1/painel/patrocinios/1", json={})
+        ver("502 comum (HTML do servidor): disjuntor abre", ps.estado()["disjuntor_aberto"], ps.estado())
+        ps.retomar()
+        est["resp"] = _hx.Response(500, json={"code": "internal_server_error", "message": "x"})
+        cli.post("/wp-json/camp/v1/painel/patrocinios/1", json={})
+        ver("500 JSON sem code camp_ (erro do WordPress): disjuntor abre", ps.estado()["disjuntor_aberto"], ps.estado())
+        ps.retomar()
+        # ---- Reenviar e-mail de assinatura com o documento que já está na Autentique
+        c = connect()
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d, s.content, s.headers = code, dados, b"", {}
+            def json(s): return s._d
+        REG = {"id": 902, "protocolo": "CAMP-2026-118192", "recebida_em": "2026-12-01T12:00:00+00:00", "cota": "parceiro", "valor_anual": 12000, "modalidade": "mensal",
+               "nome_marca": "Exemplo", "razao_social": "Exemplo Ltda", "nome": "Ana Diretora", "email": "ana@exemplo.com", "etapa": "recebida",
+               "pagamentos": [], "meses_pagos": 0, "valor_pago": 0, "notas": [], "historico": [], "alterado_em": "2026-12-01T12:00:00+00:00"}
+        pt._gravar(c, REG); pt._gravar(c, dict(REG, id=903, protocolo="CAMP-2026-118193"))
+        for k, v in (("autentique.token", "tok-teste-1234567890abcdefghij"), ("autentique.ligado", "1"), ("wp.app_password", "xxxx")):
+            c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES (?,?,?,0)", (k, v, k))
+        c.execute("INSERT INTO patrocinio_autentique (site_id, documento_id, link, pdf_sha256, assinantes, situacao, criado_por) VALUES (902,'doc902','https://assina.ae/existente','abc',?, 'criado','adm')",
+                  (_j.dumps([{"public_id": "p1", "papel": "empresa", "assinado_em": "2026-12-04 15:30:00"}, {"public_id": "p2", "papel": "camp"}]),))
+        c.commit()
+        criados = []
+        au.criar_documento = lambda *a, **k: criados.append(a) or {"id": "novo", "link": "https://assina.ae/novo", "assinantes": []}
+        est2 = {"posts": [], "resp": Resp(200, {"ok": True, "enviado": True, "via": "sender", "link_pagamento": "", "registro": dict(REG, etapa="contrato_enviado")})}
+        class H:
+            def get(s, path, params=None, **kw): return Resp(200, {"itens": []})
+            def post(s, path, json=None, **kw): est2["posts"].append((path, dict(json or {}))); return est2["resp"]
+        class WPF:
+            h = H()
+        pt._wp = lambda: WPF()
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r1 = x.post("/api/patrocinios/902/enviar-contrato", json={"reenviar_autentique": True, "prazo": "2026-12-06"})
+        sit = c.execute("SELECT situacao FROM patrocinio_autentique WHERE site_id=902").fetchone()[0]
+        ver("reenviar: o e-mail vai com o link do documento que já existe na Autentique", r1.status_code == 200 and est2["posts"] and est2["posts"][-1][1].get("contrato_link") == "https://assina.ae/existente"
+            and est2["posts"][-1][1].get("prazo") == "2026-12-06", (r1.status_code, r1.text[:200], est2["posts"][-1:]))
+        ver("reenviar: nenhum documento novo na Autentique; o existente passa a aguardando assinaturas", not criados and sit == "pendente"
+            and c.execute("SELECT COUNT(*) FROM patrocinio_autentique WHERE site_id=902").fetchone()[0] == 1, (criados, sit))
+        ver("reenviar: a mensagem diz que é o mesmo documento", "mesmo documento" in r1.json().get("mensagem", ""), r1.text[:200])
+        r2 = x.post("/api/patrocinios/903/enviar-contrato", json={"reenviar_autentique": True})
+        ver("reenviar sem documento na Autentique: 409, nada foi enviado", r2.status_code == 409 and "Nada foi enviado" in r2.json().get("erro", "") and len(est2["posts"]) == 1, r2.text[:200])
+        mot = "O Mercado Pago recusou a assinatura mensal (HTTP 400: Invalid users involved; causa payer_email). Nada foi enviado."
+        est2["resp"] = Resp(422, {"code": "camp_mp_recusou", "message": mot, "data": {"status": 422}})
+        r3 = x.post("/api/patrocinios/903/enviar-contrato", json={"contrato_link": "https://assina.ae/outro", "pagamento": True})
+        d3 = r3.json().get("erro", "")
+        ver("recusa do MP (422 camp_mp_recusou): mostra o motivo do MP, sem \"tente de novo em instantes\"", r3.status_code == 422 and "Invalid users involved" in d3 and "instantes" not in d3, (r3.status_code, d3))
+        est2["resp"] = Resp(502, {"code": "camp_mp_falhou", "message": "O Mercado Pago não abriu a assinatura agora (HTTP 503: indisponível). Nada foi enviado."})
+        r4 = x.post("/api/patrocinios/903/enviar-contrato", json={"contrato_link": "https://assina.ae/outro", "pagamento": True})
+        ver("MP fora (502 camp_mp_falhou com o motivo): a tela mostra o motivo", r4.status_code == 502 and "HTTP 503" in r4.json().get("erro", ""), r4.text[:200])
+        for l in res: print(l)
     elif modo == "doacoes_pedem_acao":
         # CAMP-DOA-LISTA 21/11/2026 (site e Autentique FALSOS). Rafael: "ele sumiu da lista de doações" (depois de assinar o contrato). Com a
         # cobrança junto do contrato, a doação chega a "paga" antes (ou perto) da assinatura; "paga" não contava no "Pedem ação" e sumia, com o
@@ -28562,6 +28638,14 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · envio do contrato: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 9, "Patrocínios · envio do contrato: todas as verificações rodaram")
+print("Patrocínio de empresas · erro do plugin não pausa o site; reenviar o e-mail com o documento da Autentique; recusa do Mercado Pago com o motivo")
+rc, out = rodar("patrocinios_reenvio_portao", f"{tmp}/patrocinios_reenvio_portao.db")
+if rc != 0: ok(False, f"teste patrocinios_reenvio_portao não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Patrocínios · reenvio e portão: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 11, "Patrocínios · reenvio e portão: todas as verificações rodaram")
 print("Patrocínio de empresas · contrato pela Autentique: PDF → documento, e-mail do site com o link (e o pagamento junto), reaproveita, assinatura confere a etapa, PDF assinado, desligada, site antigo")
 rc, out = rodar("patrocinios_autentique", f"{tmp}/patrocinios_autentique.db")
 if rc != 0: ok(False, f"teste patrocinios_autentique não rodou -> {out[-1500:]}")

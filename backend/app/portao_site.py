@@ -16,6 +16,7 @@ O painel roda num único processo (uvicorn sem workers), então a trava e o esta
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -137,6 +138,23 @@ def _falha_da_resposta(status: int) -> bool:
     return status >= 500 or status == 429
 
 
+def _erro_de_aplicacao(resp: httpx.Response) -> bool:
+    """5xx com corpo JSON pequeno cujo "code" começa com "camp_" (ex.: camp_mp_falhou, camp_pat_email_falhou): o site respondeu, quem falhou
+    foi o Mercado Pago/Sender. Não abre o disjuntor (nem conta como sucesso). 429, HTML, corpo grande ou sem code camp_ → falha normal."""
+    if resp.status_code == 429 or "json" not in (resp.headers.get("content-type") or "").lower():
+        return False
+    try:
+        if int(resp.headers.get("content-length") or 0) > 65536:
+            return False
+        corpo = resp.read()
+        if len(corpo) > 65536:
+            return False
+        d = json.loads(corpo.decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(d, dict) and str(d.get("code") or "").startswith("camp_")
+
+
 class TransporteSite(httpx.BaseTransport):
     """Transporte do cliente do site: serializa escritas, espaça, e abre o disjuntor em 5xx/429/tempo esgotado/rede."""
 
@@ -151,7 +169,8 @@ class TransporteSite(httpx.BaseTransport):
                 registrar_falha("tempo esgotado" if isinstance(e, httpx.TimeoutException) else "o site não respondeu")
             raise
         if _falha_da_resposta(resp.status_code):
-            registrar_falha(f"o site respondeu {resp.status_code}")
+            if not _erro_de_aplicacao(resp):         # CAMP-PAT-REENVIO: erro do nosso plugin (camp_…) não é site fora: neutro
+                registrar_falha(f"o site respondeu {resp.status_code}")
         else:
             registrar_sucesso()
         return resp
