@@ -91,6 +91,8 @@ from .patrocinios import router as rotas_patrocinios   # CAMP-PAT-EMPRESA 23/11/
 app.include_router(rotas_patrocinios)
 from .producoes import router as rotas_producoes   # CAMP-PRODUCOES 02/12/2026: Casas para produções (pedidos e fichas das casas; contrato 1.43)
 app.include_router(rotas_producoes)
+from .servicos import router as rotas_servicos   # CAMP-SERV 12/12/2026: Serviços institucionais 2027 (pedidos; contrato 1.46)
+app.include_router(rotas_servicos)
 from .financeiro import router as rotas_financeiro   # CAMP-FIN 24/11/2026: Financeiro (receitas para o contador; conta do Mercado Pago pelo site, contrato 1.33)
 app.include_router(rotas_financeiro)
 from .despesas import router as rotas_despesas   # CAMP-FIN 24/11/2026: despesas (saídas do Mercado Pago, OFX, à mão; comprovantes)
