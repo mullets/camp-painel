@@ -234,6 +234,7 @@ def tarefas_padrao() -> list[Tarefa]:
         T("pesquisa", "Pesquisa de público (respostas e convites)", 30, _so("rodada", "pesquisa"), ritmo_txt=_ritmo_cfg("pesquisa.coleta_min", 15)),
         T("vouchers", "Vouchers de desconto", 35, _so("rodada", "vouchers"), ritmo_txt=_ritmo_cfg("vouchers.coleta_min", 10)),
         T("producoes", "Casas para produções", 40, _so("rodada", "producoes"), ritmo_txt=_ritmo_cfg("producoes.coleta_min", 10)),
+        T("servicos", "Serviços institucionais", 45, _so("rodada", "servicos"), ritmo_txt=_ritmo_cfg("servicos.coleta_min", 10)),
         T("amigos", "Amigos da CAMP", 50, _so("rodada", "amigos"), ritmo_txt=_ritmo_cfg("amigos.coleta_min", 10)),
         T("emkt", "E-mail marketing (quem aceita e Sender)", 55, _so("rodada", "contatos_emkt"), ritmo_txt=_ritmo_cfg("emkt.coleta_min", 60)),
         T("doacoes", "Doações de acervo", 60, _so("rodada", "doacoes_acervo"), ritmo_txt=_ritmo_cfg("doacoes_acervo.coleta_min", 10)),

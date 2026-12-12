@@ -4,7 +4,7 @@ Este é o ponto de entrada de TODOS os contratos entre os sistemas CAMP. Cada re
 Regra de ouro: **mudou um campo, subiu a versão do contrato e atualizou os exemplos no mesmo commit.** Campo novo é sempre OPCIONAL
 (a versão antiga do outro lado precisa continuar funcionando). Detalhes que ainda não foram promovidos para cá continuam nos documentos citados.
 
-Versão deste documento: **1.45 (04/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
+Versão deste documento: **1.47 (12/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
 Board oficial para tickets transversais: **"Camp todos sistemas"** (Trello). Os boards "CAMP Vision 2", "CAMP Estações" e "CAMP Acervos — Painel" são históricos.
 
 ## 1. Mapa dos sistemas
@@ -390,6 +390,13 @@ Autenticação: Application Password do WordPress (painel → site). Rotas do si
   - `POST /painel/patrocinios/{id}`: `enviar_email: true` junto de `acao: "novo_link"` manda o link aberto à empresa por e-mail; ação nova `acao: "enviar_link"` manda o link que já existe (sem ele, o site abre um). E-mail TR42 `patrocinio_pagamento` (sem ID no Sender: e-mail simples), registrado no histórico. Com e-mail pedido, a resposta traz `email_enviado` (bool) e `via` (`sender`|`simples`|`""`); e-mail que não sai não desfaz o link (ok + `email_enviado: false`). Master (`camp_pat_consulta`) e pago (`camp_pat_pago`): 409. Sem `enviar_email`, a resposta é a de antes.
   - Site antigo: `enviar_link` → 400 `camp_valor`; `novo_link` com `enviar_email` → resposta sem `email_enviado`. O painel mostra "O site ainda não manda o link de pagamento por e-mail…" e não tenta de novo.
   - Lado do painel: quando a conferência da Autentique vê todos assinados, a proposta entra na fila `patrocinio_link_email` (configuração `patrocinios.link_apos_assinatura`, padrão 1; as já assinadas antes não entram) e o link vai por e-mail (na hora, se a conferência foi pela tela; senão na próxima busca), até 3 tentativas. Botão "Enviar link de pagamento por e-mail".
+
+- **NOVO 1.46** (Serviços institucionais 2027, 12/12/2026; Rafael: "Sim" — os pedidos da página /servicos/ no painel; site plugin 1.62.0, PR #280 do camp-wordpress; painel `app/servicos.py`, migração 279). Rotas novas, todas OPCIONAIS (Application Password + edit_pages, como as outras /painel/*):
+  - `GET /wp-json/camp/v1/painel/servicos/pedidos?desde=ISO&limite=N` (máx. 100; só os ainda não confirmados; `?todas=1&pagina=N` recupera tudo) → `{agora, itens:[{id, protocolo "CAMP-SERV-AAAA-NNNNNN", servico, servico_nome, criado, alterado_em, origem, campos{servico, descricao, nome, organizacao, email, telefone, cidade, prazo, investimento (ate-10|10-30|30-75|acima-75|""), extras{}}, consentimentos, anexos[{n, nome, mime, bytes}], anonimizado, confirmado_em, versao_contrato}]}`. `servico` ∈ memoria-empresarial | inteligencia-historica-imobiliaria | arte-e-exposicoes-corporativas | projetos-editoriais-e-comemorativos | gestao-patrimonial | outros.
+  - `POST …/servicos/pedidos/confirmar {ids}` → `{confirmados}` (só marca; nunca apaga). `GET …/servicos/pedidos/{id}/anexo/{n}` → o arquivo (404 sem anexo; 410 depois da LGPD).
+  - LGPD (`/painel/pessoa/apagar` e retenção) anonimiza também estes pedidos (identificação "(apagado)").
+  - Lado do painel: busca a cada `servicos.coleta_min` (10; 0 desliga) na rotina única de sincronização e em "Sincronizar agora"; confirma só depois de gravar; site sem a rota (404) = aviso, sem erro. Etapa, responsável e notas ficam só no painel. Anexos buscados no site quando alguém abre, sem cópia. Tela Serviços institucionais (admin e master) e "Pedidos novos do site" em Precisa de você (Casas para produções e Serviços institucionais).
+- **NOVO 1.47** (Serviços: "não sei qual serviço escolher", 12/12/2026; OPCIONAL). `servico` pode vir `"orientacao"` (servico_nome "Não sei qual serviço escolher (quero orientação)", sem `extras`). O painel aceita esse valor e qualquer outro desconhecido, mostrando o `servico_nome` que o site mandar.
 
 ## 7. Versionamento e exemplos
 

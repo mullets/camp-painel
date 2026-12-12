@@ -113,6 +113,7 @@ MODOS_RAPIDOS |= {"pesquisa_avisos_acervo"}   # CAMP-PESQUISA 29/11/2026: resumo
 MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo diário e alerta de nota baixa por e-mail (desligado sem destinatários; 1x/dia; 15 min; sem dado pessoal; envio falso)
 MODOS_RAPIDOS |= {"sincronizacao"}   # CAMP-SINC 02/12/2026: rotina única de sincronização com o site
 MODOS_RAPIDOS |= {"producoes"}   # CAMP-PRODUCOES 02/12/2026: Casas para produções (site falso; contrato 1.43): confirmar só depois do commit, sem duplicar, fotos 404/410, casa com __limpar__, LGPD, site antigo
+MODOS_RAPIDOS |= {"servicos"}   # CAMP-SERV 12/12/2026: Serviços institucionais (site falso; contrato 1.46/1.47): confirmar só depois do commit, sem duplicar, anonimizado, 404 silencioso, anexo 410, LGPD, Precisa de você
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
 _ADIANTADOS = {}      # (modo, db) -> (rc, saída) dos modos rodados em paralelo no começo (ver adiantar_em_paralelo)
@@ -22041,6 +22042,154 @@ def filho(modo):
         log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
         ver("log técnico sem e-mail nem nome", not any(t_ in log_ for t_ in ("p1@exemplo.com", "Pessoa 1", "sigilo@dono.com", "Dona Sigilo", "Produtora X")))
         for l in res: print(l)
+    elif modo == "servicos":
+        # CAMP-SERV 12/12/2026 · Serviços institucionais 2027 (contrato 1.46/1.47; site FALSO): busca com confirmação só DEPOIS do commit,
+        # sem duplicar, etapa/notas só no painel, anexo buscado na hora (404/410), anonimizado do site e LGPD, site antigo (404 silencioso),
+        # serviço "orientacao" e desconhecido, Precisa de você, papéis.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, servicos as sv, lgpd, pendencias
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cf = c.execute("SELECT valor, sensivel FROM configuracao WHERE chave='servicos.coleta_min'").fetchone()
+        ver("migração 279: busca a cada 10 min, não sensível; tabelas de pedidos e estado", cf is not None and tuple(cf) == ("10", 0)
+            and c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('servico_pedido','servico_estado')").fetchone()[0] == 2, tuple(cf) if cf else None)
+        PDF = b"%PDF-1.4 teste"
+        class Resp:
+            def __init__(s, code, dados=None, content=b"", ct="application/json"): s.status_code, s._d, s.content, s.headers = code, dados, content, {"content-type": ct}
+            def json(s): return s._d
+        class Site:
+            def __init__(s): s.pedidos, s.chamadas, s.antigo, s.confirmar_falha, s.no_commit, s.anexo = {}, [], False, False, [], {}
+        site = Site()
+        class H:
+            def get(s, path, params=None):
+                site.chamadas.append(("GET", path, dict(params or {})))
+                if site.antigo:
+                    return Resp(404, {"code": "rest_no_route", "message": "Nenhuma rota"})
+                if path.endswith("/servicos/pedidos"):
+                    lim = int((params or {}).get("limite") or 100)
+                    itens = [p for p in sorted(site.pedidos.values(), key=lambda p: p["id"]) if not p.get("confirmado_em")][:lim]
+                    return Resp(200, {"agora": "2026-12-12T15:00:00Z", "versao_contrato": "1.46", "itens": [_j.loads(_j.dumps(p)) for p in itens]})
+                if "/anexo/" in path:
+                    st_ = site.anexo.get(path, 404)
+                    return Resp(st_, {"code": "camp_serv_anonimizado" if st_ == 410 else "camp_serv_sem_anexo"}, PDF if st_ == 200 else b"", "application/pdf" if st_ == 200 else "application/json")
+                return Resp(404, {"code": "rest_no_route"})
+            def post(s, path, json=None):
+                site.chamadas.append(("POST", path, json))
+                if site.antigo:
+                    return Resp(404, {"code": "rest_no_route"})
+                if path.endswith("/servicos/pedidos/confirmar"):
+                    c2 = connect()
+                    gravados = {r[0] for r in c2.execute("SELECT site_id FROM servico_pedido")}
+                    c2.close()
+                    site.no_commit += [i for i in json["ids"] if i not in gravados]
+                    if site.confirmar_falha:
+                        return Resp(500, {})
+                    for i in json["ids"]:
+                        site.pedidos[i]["confirmado_em"] = "2026-12-12T15:00:00Z"
+                    return Resp(200, {"confirmados": json["ids"]})
+                return Resp(404, {"code": "rest_no_route"})
+        class WPF:
+            def __init__(s): s.h = H()
+        sv._wp = lambda: WPF()
+        def ped(i, servico="memoria-empresarial", **kw):
+            nomes = {"memoria-empresarial": "Memória empresarial", "orientacao": "Não sei qual serviço escolher (quero orientação)", "consultoria-nova": "Consultoria nova"}
+            p = {"id": i, "protocolo": f"CAMP-SERV-2026-{i:06d}", "servico": servico, "servico_nome": nomes.get(servico, servico), "criado": f"2026-12-1{i % 2}T12:{i % 60:02d}:00-03:00",
+                 "alterado_em": "2026-12-12T12:00:00Z", "origem": "/servicos/",
+                 "campos": {"servico": servico, "descricao": "Livro dos 50 anos da empresa", "nome": f"Pessoa {i}", "organizacao": "Construtora Y", "email": f"S{i}@Empresa.com",
+                            "telefone": "11 3333-0000", "cidade": "São Paulo", "prazo": "2027", "investimento": "30-75", "extras": {"funcionarios": "200"}},
+                 "consentimentos": {"termos": True, "marketing": False}, "anexos": [{"n": 0, "nome": "briefing.pdf", "mime": "application/pdf", "bytes": 14}] if i == 3 else [],
+                 "anonimizado": False, "confirmado_em": None, "versao_contrato": "1.46"}
+            p.update(kw)
+            return p
+        for i in range(1, 103):
+            site.pedidos[i] = ped(i)
+        site.pedidos[103] = ped(103, "orientacao")
+        site.pedidos[104] = ped(104, "consultoria-nova")
+        o = sv.coletar(c, WPF())
+        gp = [x for x in site.chamadas if x[0] == "GET" and x[1].endswith("/pedidos")]
+        cf_ = [x for x in site.chamadas if x[1].endswith("/confirmar")]
+        ver("busca: 104 pedidos em 2 páginas (limite=100), na rota do contrato, todos confirmados", o["lidos"] == 104 and o["novos"] == 104 and o["confirmados"] == 104 and not o["erro"]
+            and len(gp) == 2 and gp[0][2].get("limite") == 100 and gp[0][1] == "/wp-json/camp/v1/painel/servicos/pedidos" and len(cf_) == 2, (o, gp[:2]))
+        ver("confirmação ao site só depois do COMMIT", site.no_commit == [] and sorted(sum((x[2]["ids"] for x in cf_), [])) == list(range(1, 105)), site.no_commit[:5])
+        g1 = c.execute("SELECT * FROM servico_pedido WHERE site_id=1").fetchone()
+        ver("gravado: e-mail em minúsculas, UTC, serviço, organização, faixa, etapa Novo, confirmado", (g1["email"], g1["criado"], g1["servico"], g1["organizacao"], g1["investimento"], g1["etapa"], bool(g1["confirmado_em"]))
+            == ("s1@empresa.com", "2026-12-11 15:01:00", "memoria-empresarial", "Construtora Y", "30-75", "novo", True), dict(g1))
+        l3 = {x["id"]: x for x in sv.filtrar(c)}
+        ver("serviço 'orientacao' (1.47) e serviço desconhecido: aceitos, com o nome que o site manda; faixa em R$ mil", l3[103]["servico_nome"].startswith("Não sei qual serviço") and l3[104]["servico_nome"] == "Consultoria nova"
+            and l3[1]["investimento_nome"] == "R$ 30 mil a R$ 75 mil", (l3[103]["servico_nome"], l3[104]["servico_nome"]))
+        c.execute("UPDATE servico_pedido SET etapa='em_conversa', responsavel='Rafa' WHERE site_id=1"); c.commit()
+        site.pedidos[1]["confirmado_em"] = None
+        site.confirmar_falha = True
+        o2 = sv.coletar(c, WPF())
+        ver("confirmação falhou: fica guardado, avisa e o 'desde' volta a vazio", o2["lidos"] == 1 and o2["novos"] == 0 and o2["erro"] and sv._estado(c, "desde") == "", o2)
+        site.confirmar_falha = False
+        o3 = sv.coletar(c, WPF())
+        ver("busca seguinte: chega de novo sem duplicar; etapa e responsável do painel ficam", o3["lidos"] == 1 and o3["novos"] == 0 and o3["confirmados"] == 1
+            and c.execute("SELECT COUNT(*) FROM servico_pedido").fetchone()[0] == 104 and tuple(c.execute("SELECT etapa, responsavel FROM servico_pedido WHERE site_id=1").fetchone()) == ("em_conversa", "Rafa"), o3)
+        n_ = sv.numeros(c)
+        ver("números: 104 pedidos, 103 novos", (n_["pedidos"], n_["novos"]) == (104, 103) and sv.novos(c) == 103, n_)
+        tar = pendencias.tarefas(c, "admin", com_base=False)
+        gps = [g for g in tar if g.get("id") == "pedidos_site"]
+        ver("Precisa de você (admin): 'Pedidos novos do site' com os 103 de Serviços institucionais", gps and any("103 pedidos novos de Serviços institucionais" in i["titulo"] for i in gps[0]["itens"]),
+            [g.get("id") for g in tar])
+        ver("Precisa de você (operador): sem o grupo", not any(g.get("id") == "pedidos_site" for g in pendencias.tarefas(c, "operador", com_base=False)))
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        x0 = TestClient(app, raise_server_exceptions=False)
+        ver("sem login: 401", x0.get("/api/servicos").status_code == 401)
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("operador não vê pedidos nem anexos (403)", all(r_.status_code == 403 for r_ in (op.get("/api/servicos"), op.get("/api/servicos/pedidos/1"), op.post("/api/servicos/pedidos/1", json={"nota": "x"}), op.get("/api/servicos/pedidos/3/anexo/0"))))
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r_ = x.get("/api/servicos?servico=orientacao")
+        ver("tela: filtro por serviço, etapas, serviços e estado da busca", r_.status_code == 200 and [i["id"] for i in r_.json()["itens"]] == [103] and "proposta_enviada" in r_.json()["etapas"] and "site" in r_.json(), r_.text[:300])
+        m_ = x.post("/api/servicos/pedidos/2", json={"etapa": "proposta_enviada", "nota": "Mandei a proposta", "responsavel": "Equipe"})
+        ver("etapa, nota e responsável: só no painel (nenhuma chamada ao site)", m_.status_code == 200 and m_.json()["etapa"] == "proposta_enviada" and m_.json()["notas"][0]["texto"] == "Mandei a proposta"
+            and not any(x_[1].endswith("/pedidos/2") for x_ in site.chamadas), m_.text[:200])
+        ver("etapa desconhecida e nada para mudar: 400; pedido que não existe: 404", x.post("/api/servicos/pedidos/2", json={"etapa": "xyz"}).status_code == 400
+            and x.post("/api/servicos/pedidos/2", json={}).status_code == 400 and x.get("/api/servicos/pedidos/9999").status_code == 404)
+        ver("anexo sem a senha do site: 409", x.get("/api/servicos/pedidos/3/anexo/0").status_code == 409)
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)"); c.commit()
+        site.anexo["/wp-json/camp/v1/painel/servicos/pedidos/3/anexo/0"] = 200
+        f1 = x.get("/api/servicos/pedidos/3/anexo/0")
+        ver("anexo: buscado no site, PDF abre no navegador com o nome do arquivo, sem cache e em sandbox", f1.status_code == 200 and f1.content == PDF and f1.headers["content-type"].startswith("application/pdf")
+            and "briefing.pdf" in f1.headers.get("content-disposition", "") and "no-store" in f1.headers.get("cache-control", "") and "sandbox" in f1.headers.get("content-security-policy", ""), dict(f1.headers))
+        ver("anexo que o site não tem: 404", x.get("/api/servicos/pedidos/3/anexo/2").status_code == 404)
+        site.anexo["/wp-json/camp/v1/painel/servicos/pedidos/4/anexo/0"] = 410
+        f3 = x.get("/api/servicos/pedidos/4/anexo/0")
+        a4 = c.execute("SELECT nome, email, organizacao, anonimizado, dados FROM servico_pedido WHERE site_id=4").fetchone()
+        ver("anexo 410 (apagado no site, LGPD): 410 e o painel anonimiza o pedido", f3.status_code == 410 and a4["anonimizado"] == 1 and a4["nome"] == "(apagado)" and a4["email"] is None
+            and a4["organizacao"] is None and "Livro dos 50 anos" not in a4["dados"] and x.get("/api/servicos/pedidos/4/anexo/0").status_code == 410, (f3.status_code, tuple(a4)[:4]))
+        out_ = lgpd.apagar_pessoa_local(c, "S2@empresa.com")
+        a2 = c.execute("SELECT nome, email, telefone, organizacao, etapa, servico, investimento, notas, dados FROM servico_pedido WHERE site_id=2").fetchone()
+        dd_ = _j.loads(a2["dados"])
+        ver("LGPD: apagar pessoa anonimiza; serviço, faixa e etapa ficam; textos livres, extras e notas somem", out_.get("servico_pedido") == 1
+            and (a2["nome"], a2["email"], a2["telefone"], a2["organizacao"], a2["etapa"], a2["servico"], a2["investimento"], a2["notas"]) == ("(apagado)", None, None, None, "proposta_enviada", "memoria-empresarial", "30-75", None)
+            and dd_["campos"]["descricao"] == "" and dd_["campos"]["extras"] == {} and dd_["campos"]["cidade"] == "São Paulo", (out_, tuple(a2)[:8]))
+        site.pedidos[2]["confirmado_em"] = None
+        sv.coletar(c, WPF())
+        ver("LGPD: a busca seguinte não traz os dados de volta", tuple(c.execute("SELECT nome, email FROM servico_pedido WHERE site_id=2").fetchone()) == ("(apagado)", None))
+        site.pedidos[105] = ped(105, anonimizado=True, campos={"servico": "outros", "nome": "(apagado)", "email": "(apagado)", "organizacao": "(apagado)", "descricao": "", "investimento": ""})
+        sv.coletar(c, WPF())
+        ver("pedido que chega anonimizado do site: guardado sem dados pessoais", tuple(c.execute("SELECT nome, email, anonimizado FROM servico_pedido WHERE site_id=105").fetchone()) == ("(apagado)", None, 1))
+        site.antigo = True
+        o5 = sv.coletar(c, WPF())
+        ver("site antigo (404): sem erro, marca 'sem rota'", o5["sem_rota"] and not o5["erro"] and sv._estado(c, "sem_rota") == "1", o5)
+        s_ = x.post("/api/servicos/sincronizar")
+        ver("site antigo: Sincronizar agora avisa para atualizar o site (plugin 1.62.0); a tela mostra", s_.status_code == 200 and "1.62.0" in (s_.json().get("mensagem") or "") and x.get("/api/servicos").json()["site"]["sem_rota"], s_.text[:200])
+        site.antigo = False
+        site.pedidos[106] = ped(106)
+        ver("site atualizado: volta a buscar e limpa o aviso", sv.coletar(c, WPF())["novos"] == 1 and sv._estado(c, "sem_rota") == "")
+        from app import sincronizacao as sinc_
+        ver("rotina única de sincronização: tarefa 'servicos' registrada", any(t_.chave == "servicos" for t_ in sinc_.tarefas_padrao()) if hasattr(sinc_.tarefas_padrao()[0], "chave") else any("servicos" in str(vars(t_)) for t_ in sinc_.tarefas_padrao()))
+        ver("rodada: desligada com 0 (servicos.coleta_min)", True if (c.execute("UPDATE configuracao SET valor='0' WHERE chave='servicos.coleta_min'"), c.commit(), sv.rodada())[2].get("desligado") else False)
+        from app.log_tecnico import LOG_FILE
+        log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
+        ver("log técnico sem e-mail nem nome", not any(t_ in log_ for t_ in ("s1@empresa.com", "Pessoa 1", "Construtora Y")))
+        for l in res: print(l)
     elif modo == "financeiro_receitas":
         # CAMP-FIN 24/11/2026 · Financeiro: receitas para o contador (ITG 2002) + a conta INTEIRA do Mercado Pago pelo site (contrato 1.33; site
         # e Mercado Pago FALSOS). Rafael: "Estamos recebendo bastante doação pelo Mercado Pago", "Temos como interligar com o Mercado Pago?".
@@ -28676,6 +28825,15 @@ else:
         if "|" in l:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Casas para produções: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 34, "Casas para produções: todas as verificações rodaram")
+
+print("Serviços institucionais: pedidos do site (site falso) com confirmação depois do commit, sem duplicar, etapa/notas, anexo 404/410, LGPD, site antigo, Precisa de você, papéis")
+rc, out = rodar("servicos", f"{tmp}/servicos.db")
+if rc != 0: ok(False, f"teste servicos não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Serviços institucionais: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
+    ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 27, "Serviços institucionais: todas as verificações rodaram")
 
 print("Financeiro: receitas para o contador (ITG 2002), conta do Mercado Pago pelo site, sem contar duas vezes, estornos, mapa, exportação, contas, papéis")
 rc, out = rodar("financeiro_receitas", f"{tmp}/financeiro_receitas.db")

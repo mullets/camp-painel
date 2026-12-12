@@ -495,6 +495,21 @@ def tarefas(con, papel: str, n: dict | None = None, por_grupo: int = 3, usuario_
         grupos.append({"id": "emprestimos", "titulo": "Originais com prazo vencido", "quem": "operador", "total": len(linhas), "itens": linhas[:por_grupo],
                        "ver_todos": {"rotulo": f"Ver os {len(linhas)} empréstimos atrasados", "rota": "emprestimos/atrasado"}})
 
+    # CAMP-SERV (12/12/2026): pedidos novos do site que ainda ninguém pegou (Casas para produções e Serviços institucionais) — só admin
+    if admin:
+        from . import producoes as _prod, servicos as _serv
+        linhas = []
+        for qtd_, um_, varios_, rota_, chave_ in ((_prod.novos(con), "pedido novo de Casas para produções", "pedidos novos de Casas para produções", "producoes", "producoes:novos"),
+                                                  (_serv.novos(con), "pedido novo de Serviços institucionais", "pedidos novos de Serviços institucionais", "servicos", "servicos:novos")):
+            if qtd_:
+                linhas.append({"sev": "a", "titulo": f"{qtd_} {um_ if qtd_ == 1 else varios_}", "codigo": None,
+                               "detalhe": "chegaram pelo site e ainda estão na etapa Novo", "adiar": chave_, "espera_h": 0,
+                               "acao": _acao("Ver", "rota", rota_)})
+        linhas = vis(linhas)
+        if linhas:
+            grupos.append({"id": "pedidos_site", "titulo": "Pedidos novos do site", "quem": "admin", "total": len(linhas), "itens": linhas[:por_grupo],
+                           "ver_todos": {"rotulo": "Abrir Serviços institucionais", "rota": "servicos"}})
+
     # CAMP-FIN (24/11/2026): despesas importadas do Mercado Pago/extrato sem categoria, justificativa ou comprovante — só admin, prioridade baixa
     if admin:
         try:
