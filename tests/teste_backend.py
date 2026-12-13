@@ -114,6 +114,7 @@ MODOS_RAPIDOS |= {"pesquisa_avisos"}   # CAMP-PESQUISA avisos 29/11/2026: resumo
 MODOS_RAPIDOS |= {"sincronizacao"}   # CAMP-SINC 02/12/2026: rotina única de sincronização com o site
 MODOS_RAPIDOS |= {"producoes"}   # CAMP-PRODUCOES 02/12/2026: Casas para produções (site falso; contrato 1.43): confirmar só depois do commit, sem duplicar, fotos 404/410, casa com __limpar__, LGPD, site antigo
 MODOS_RAPIDOS |= {"servicos"}   # CAMP-SERV 12/12/2026: Serviços institucionais (site falso; contrato 1.46/1.47): confirmar só depois do commit, sem duplicar, anonimizado, 404 silencioso, anexo 410, LGPD, Precisa de você
+MODOS_RAPIDOS |= {"cobranca_boleto"}   # CAMP-BOLETO 13/12/2026: "Gerar boleto" (vence em 2 dias) na cobrança avulsa e na doação de acervo (site falso; contrato 1.49; linha própria)
 MODOS_RAPIDOS |= {"financeiro_mp_direcao"}   # CAMP-FIN 24/11/2026: compra paga PELA CAMP (Anthropic* claude sub) aparecia como receita; direção do site, heurística, refazer, sem duplicar, Isto é uma saída/entrada; linha própria
 
 _ADIANTADOS = {}      # (modo, db) -> (rc, saída) dos modos rodados em paralelo no começo (ver adiantar_em_paralelo)
@@ -26390,6 +26391,131 @@ def filho(modo):
         log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
         ver("log técnico sem nome nem e-mail de quem paga", not any(t_ in log_ for t_ in ("maria@x.com", "Maria Doadora")))
         for l_ in res: print(l_)
+    elif modo == "cobranca_boleto":
+        # CAMP-BOLETO 13/12/2026 (Rafael: "Sim, mas vencimento pra 2 dias"; contrato 1.49, site 1.65.0). Site FALSO, nenhuma chamada real:
+        # "Gerar boleto" pede ao site POST /painel/cobrancas/{id do site}/boleto {dias, enviar_email, pagador?}; guarda {id, url, linha, vence};
+        # erros do site como vieram; site antigo = 409 "atualize o site"; paga não gera; doação de acervo usa a cobrança dela; CPF não fica.
+        init_db(); _aplicar_migracoes_real(); _aplicar_migracoes_real()          # 2x: idempotente
+        import json as _j
+        from fastapi.testclient import TestClient
+        from app import auth, cobrancas as cb, doacoes_acervo as da
+        from app.main import app
+        res = []
+        def ver(nome, cond, det=""): res.append(f"{'ok' if cond else 'FALHA'}|{nome}|{str(det).replace(chr(10), ' ')[:300]}")
+        c = connect()
+        cf = c.execute("SELECT valor, sensivel FROM configuracao WHERE chave='cobrancas.boleto_dias'").fetchone()
+        ver("migração 280: cobrancas.boleto_dias = 2, não sensível; coluna boleto na cobrança", cf is not None and tuple(cf) == ("2", 0)
+            and "boleto" in [r_[1] for r_ in c.execute("PRAGMA table_info(cobranca_avulsa)")], tuple(cf) if cf else None)
+        c.execute("INSERT OR REPLACE INTO configuracao (chave, valor, descricao, sensivel) VALUES ('wp.app_password','xxxx','senha do site',1)"); c.commit()
+        class Resp:
+            def __init__(s, code, dados=None): s.status_code, s._d = code, dados if dados is not None else {}
+            def json(s): return s._d
+        chamadas = []
+        SITE = {}
+        class H:
+            def get(s, path, params=None):
+                chamadas.append(("GET", path, dict(params or {})))
+                r = SITE.get(("GET", path), Resp(404, {"code": "rest_no_route"})); return r(params) if callable(r) else r
+            def post(s, path, json=None):
+                chamadas.append(("POST", path, json))
+                r = SITE.get(("POST", path), Resp(404, {"code": "rest_no_route"})); return r(json) if callable(r) else r
+        class WPF:
+            def __init__(s): s.h = H()
+        cb._wp = lambda: WPF(); da._wp = lambda: WPF()
+        def reg(sid, ref, sit="aberta", **kw):
+            x = {"id": sid, "ref_painel": ref, "external_reference": f"CAMP-COB-{sid}", "nome": "Edson Doador", "email": "edson@x.com", "telefone": "", "valor": 1000.0,
+                 "finalidade": "doacao_acervo", "descricao": "Contribuição da doação de acervo", "vence": "", "vinculo": "", "situacao": sit,
+                 "link": f"https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-{sid}", "preferencia_id": f"pref-{sid}", "modo": "producao",
+                 "mp": {"titulo": "CAMP · Doação de acervo", "statement_descriptor": "CAMP DOACAO ACERVO", "external_reference": f"CAMP-COB-{sid}"},
+                 "pagamento": None, "pagamentos": [], "historico": [], "criado_em": "2026-12-13T12:00:00+00:00", "cancelada_em": "", "alterado_em": "2026-12-13T12:00:00+00:00"}
+            x.update(kw); return x
+        SITE[("POST", cb.ROTA)] = lambda corpo: Resp(200, {"ok": True, "id": 701, "registro": reg(701, corpo["ref_painel"])})
+        auth.criar_usuario("Adm", "adm@camp.arq.br", "senha-longa-12345", "admin", forcar_troca=False)
+        auth.criar_usuario("Op", "op@camp.arq.br", "senha-longa-12345", "operador", forcar_troca=False)
+        op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
+        ver("operador não gera boleto (403)", op.post("/api/cobrancas/1/boleto", json={}).status_code == 403 and op.post("/api/doacoes-acervo/1/boleto", json={}).status_code == 403)
+        x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r_ = x.post("/api/cobrancas", json={"nome": "Edson Doador", "email": "edson@x.com", "valor": 1000, "finalidade": "doacao_acervo", "descricao": "Contribuição da doação de acervo"})
+        C1 = (r_.json().get("cobranca") or {}).get("id") if r_.status_code == 200 else None
+        ver("cobrança criada no site falso (id 701)", C1 and c.execute("SELECT site_id FROM cobranca_avulsa WHERE id=?", (C1,)).fetchone()[0] == 701, r_.text[:200])
+        d0 = x.get(f"/api/cobrancas/{C1}").json()
+        ver("detalhe: boleto vazio e boleto_dias = 2 (texto do botão)", d0.get("boleto") is None and d0.get("boleto_dias") == 2, (d0.get("boleto"), d0.get("boleto_dias")))
+        ROTA_B = "/wp-json/camp/v1/painel/cobrancas/701/boleto"
+        # ---- site antigo
+        n0 = len(chamadas); r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={})
+        ver("site antigo (404 rest_no_route): 409 'O site ainda não gera boleto: atualize o site (plugin da CAMP 1.65.0 ou mais novo).'", r_.status_code == 409
+            and r_.json().get("erro") == "O site ainda não gera boleto: atualize o site (plugin da CAMP 1.65.0 ou mais novo)." and chamadas[n0][1] == ROTA_B, r_.text[:300])
+        ver("pedido ao site: dias 2 (cobrancas.boleto_dias) e e-mail marcado por padrão", chamadas[n0][2] == {"dias": 2, "enviar_email": True}, chamadas[n0][2])
+        # ---- faltam dados: o texto do site como veio
+        FALTA = "Falta o CPF/CNPJ e o CEP de quem paga. Nada foi gerado."
+        SITE[("POST", ROTA_B)] = Resp(422, {"code": "camp_boleto_dados", "message": FALTA, "data": {"status": 422, "faltando": ["documento", "cep"]}})
+        r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={"enviar_email": True})
+        ver("faltam dados: 422 com a frase do site como veio", r_.status_code == 422 and r_.json().get("erro") == FALTA, r_.text[:300])
+        h_ = x.get(f"/api/cobrancas/{C1}").json().get("historico") or []
+        ver("histórico: boleto_falhou com o que faltou", h_ and h_[0]["tipo"] == "boleto_falhou" and h_[0]["detalhe"].get("faltando") == ["documento", "cep"], h_[:1])
+        SITE[("POST", ROTA_B)] = Resp(422, {"code": "camp_mp_recusou", "message": "O Mercado Pago recusou o boleto: Invalid user identification number. Nada foi gerado.", "data": {"status": 422}})
+        r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={})
+        ver("Mercado Pago recusou: 422 com o motivo do site", r_.status_code == 422 and "Invalid user identification number" in r_.json().get("erro", ""), r_.text[:300])
+        SITE[("POST", ROTA_B)] = Resp(502, {"code": "camp_mp_falhou", "message": "O Mercado Pago não respondeu agora. Nada foi gerado.", "data": {"status": 502}})
+        r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={})
+        ver("Mercado Pago fora do ar: 502 com o texto do site", r_.status_code == 502 and r_.json().get("erro") == "O Mercado Pago não respondeu agora. Nada foi gerado.", r_.text[:300])
+        # ---- deu certo
+        BL = {"id": "7700", "url": "https://www.mercadopago.com.br/payments/7700/ticket?caller_id=1", "linha": "23793381286000000000000000000000000000000000000", "vence": "2026-12-15"}
+        def ok_site(corpo):
+            return Resp(200, {"ok": True, "boleto": BL, "email_enviado": bool(corpo.get("enviar_email")), "via": "sender" if corpo.get("enviar_email") else "",
+                              "registro": reg(701, f"painel-cob-{C1}", vence="2026-12-15", boleto=BL)})
+        SITE[("POST", ROTA_B)] = ok_site
+        n0 = len(chamadas)
+        r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={"enviar_email": True, "pagador": {"documento": "123.456.789-09", "cep": "01310-100", "x": "lixo", "uf": "SP"}})
+        d = r_.json() if r_.status_code == 200 else {}
+        ver("boleto gerado: link, linha digitável e vencimento na resposta e no detalhe", r_.status_code == 200 and d.get("boleto") == BL and d["cobranca"].get("boleto") == BL and d.get("email_enviado") is True and d.get("via") == "sender", r_.text[:300])
+        ver("pagador vai ao site só com os campos conhecidos", chamadas[n0][2].get("pagador") == {"documento": "123.456.789-09", "cep": "01310-100", "uf": "SP"}, chamadas[n0][2])
+        ver("histórico: boleto (vence, e-mail) e e-mail marcado como enviado", d["cobranca"]["historico"][0]["tipo"] == "boleto" and d["cobranca"]["historico"][0]["detalhe"].get("vence") == "2026-12-15"
+            and d["cobranca"]["historico"][0]["detalhe"].get("email") is True and d["cobranca"].get("email_enviado_em"), d["cobranca"]["historico"][:1])
+        tudo = _j.dumps([dict(r_) for r_ in c.execute("SELECT * FROM cobranca_avulsa")]) + _j.dumps([dict(r_) for r_ in c.execute("SELECT * FROM evento")])
+        from app.log_tecnico import LOG_FILE
+        log_ = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else ""
+        ver("CPF não fica no painel (banco, histórico, log)", "123.456.789-09" not in tudo and "12345678909" not in tudo and "123.456.789-09" not in log_ and "edson@x.com" not in log_)
+        c.execute("UPDATE configuracao SET valor='5' WHERE chave='cobrancas.boleto_dias'"); c.commit()
+        n0 = len(chamadas); r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={"enviar_email": False})
+        ver("cobrancas.boleto_dias = 5 vai como dias; sem e-mail quando desmarcado", r_.status_code == 200 and chamadas[n0][2] == {"dias": 5, "enviar_email": False} and r_.json().get("email_enviado") is False
+            and x.get(f"/api/cobrancas/{C1}").json().get("boleto_dias") == 5, chamadas[n0][2])
+        c.execute("UPDATE configuracao SET valor='2' WHERE chave='cobrancas.boleto_dias'"); c.commit()
+        # ---- coleta: registro sem o campo não apaga; com o campo, troca
+        SITE[("GET", cb.ROTA)] = Resp(200, {"itens": [reg(701, f"painel-cob-{C1}")], "agora": "2026-12-13T15:00:00Z"}); cb.coletar(c)
+        ver("busca com site sem o campo boleto: o painel não apaga o boleto", _j.loads(c.execute("SELECT boleto FROM cobranca_avulsa WHERE id=?", (C1,)).fetchone()[0]) == BL)
+        BL2 = dict(BL, id="7701", vence="2026-12-16")
+        SITE[("GET", cb.ROTA)] = Resp(200, {"itens": [reg(701, f"painel-cob-{C1}", boleto=BL2)], "agora": "2026-12-13T15:10:00Z"}); cb.coletar(c)
+        ver("busca com boleto novo: troca", _j.loads(c.execute("SELECT boleto FROM cobranca_avulsa WHERE id=?", (C1,)).fetchone()[0]) == BL2)
+        # ---- paga: não gera (nem chama o site)
+        SITE[("GET", cb.ROTA)] = Resp(200, {"itens": [reg(701, f"painel-cob-{C1}", sit="paga", pagamento={"id": "7701", "valor": 1000, "pago_em": "2026-12-14T10:00:00-03:00", "metodo": "bolbradesco"})], "agora": "2026-12-14T15:00:00Z"}); cb.coletar(c)
+        n0 = len(chamadas); r_ = x.post(f"/api/cobrancas/{C1}/boleto", json={})
+        ver("cobrança paga: 409 e nada vai ao site", r_.status_code == 409 and len(chamadas) == n0, r_.text[:200])
+        # ---- doação de acervo: a cobrança dela
+        base = {"protocolo": "CAMP-2026-000880", "recebida_em": "2026-12-01T12:00:00+00:00", "nome": "Edson Doador", "email": "edson@x.com", "etapa": "cobranca", "etapa_nome": "Cobrança enviada (Mercado Pago)", "valor": 1000,
+                "cobranca": {"id": 702, "situacao": "aberta", "situacao_nome": "Aberta", "valor": 1000, "link": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-702", "external_reference": "CAMP-COB-702", "pago_em": ""}}
+        da._gravar(c, dict(base, id=880)); da._gravar(c, dict(base, id=881, protocolo="CAMP-2026-000881", etapa="aprovada", cobranca=None)); c.commit()
+        r_ = x.post("/api/doacoes-acervo/881/boleto", json={})
+        ver("doação sem cobrança: 409 (use Gerar cobrança antes)", r_.status_code == 409 and "Gerar cobrança" in r_.json().get("erro", ""), r_.text[:200])
+        BL3 = dict(BL, id="7800", url="https://www.mercadopago.com.br/payments/7800/ticket?caller_id=1", vence="2026-12-15")
+        SITE[("POST", "/wp-json/camp/v1/painel/cobrancas/702/boleto")] = Resp(200, {"ok": True, "boleto": BL3, "email_enviado": True, "via": "simples", "registro": reg(702, "site-cob-702")})
+        n0 = len(chamadas); r_ = x.post("/api/doacoes-acervo/880/boleto", json={"enviar_email": True})
+        d = r_.json() if r_.status_code == 200 else {}
+        ver("doação: pede o boleto da cobrança dela (702), sem pagador (o site usa o CPF/endereço da doação)", r_.status_code == 200 and chamadas[n0][1] == "/wp-json/camp/v1/painel/cobrancas/702/boleto"
+            and chamadas[n0][2] == {"dias": 2, "enviar_email": True} and d.get("boleto") == BL3 and (d.get("boleto_resultado") or {}).get("email_enviado") is True, r_.text[:300])
+        em_ = c.execute("SELECT detalhe FROM evento WHERE entidade='doacao_acervo' AND codigo='880' AND tipo='email_enviado'").fetchone()
+        ver("doação: e-mail do boleto em E-mails desta doação (TR43)", em_ and _j.loads(em_[0]).get("template") == "TR43" and _j.loads(em_[0]).get("canal") == "simples", em_[0] if em_ else None)
+        SITE[("GET", cb.ROTA)] = Resp(200, {"itens": [reg(702, "site-cob-702", boleto=BL3)], "agora": "2026-12-14T16:00:00Z"}); cb.coletar(c)
+        ver("doação: o detalhe mostra o último boleto da cobrança (depois da busca)", x.get("/api/doacoes-acervo/880").json().get("boleto") == BL3)
+        SITE[("POST", "/wp-json/camp/v1/painel/cobrancas/702/boleto")] = Resp(404, {"code": "rest_no_route"})
+        r_ = x.post("/api/doacoes-acervo/880/boleto", json={})
+        ver("doação com site antigo: 409 'atualize o site'", r_.status_code == 409 and "1.65.0" in r_.json().get("erro", ""), r_.text[:200])
+        # ---- tela
+        html = (RAIZ / "frontend" / "index.html").read_text(encoding="utf-8")
+        ver("tela: botão 'Gerar boleto (vence em …)', caixa 'Mandar o boleto por e-mail' marcada, Copiar a linha, sem dado em onclick",
+            "Gerar boleto (vence em ${" in html and 'id="bol-email-${onde}" checked' in html and "Mandar o boleto por e-mail" in html and 'data-bol-acao="copiar"' in html
+            and "Linha digitável" in html and "boletoHTML('cob'" in html and "boletoHTML('doa'" in html and not __import__("re").search(r"onclick=[^>]*bol", html))
+        for l_ in res: print(l_)
     elif modo == "emails_enviados":
         # CAMP-EMAIL 18/11/2026 · E-mails enviados: junta as fontes do painel (Downloads, Amigos, entrega, inscrição, alertas, resumo) e os
         # e-mails do site (rota GET /painel/emails, contrato 1.14; cliente FALSO, nenhum e-mail sai), busca incremental, motivo da falha
@@ -28793,6 +28919,13 @@ else:
             st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Ingressos (por pessoa): {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
     ok(sum(1 for l in out.splitlines() if l.startswith("ok|")) >= 24, "Ingressos (por pessoa): todas as verificações rodaram")
 
+print("CAMP-BOLETO: Gerar boleto (vence em 2 dias) na cobrança avulsa e na doação de acervo (site falso; contrato 1.49)")
+rc, out = rodar("cobranca_boleto", f"{tmp}/cobranca_boleto.db")
+if rc != 0: ok(False, f"teste cobranca_boleto não rodou -> {out[-1500:]}")
+else:
+    for l in out.splitlines():
+        if "|" in l:
+            st_, nome, det_ = (l.split("|") + [""])[:3]; ok(st_ == "ok", f"Gerar boleto: {nome}" + (f" ({det_})" if det_ and st_ != "ok" else ""))
 print("Cobranças avulsas pelo Mercado Pago: criar com link (site falso), extrato, e-mail só pelo Sender, busca marca paga, cancelar, novo link, CSV, papéis e LGPD")
 rc, out = rodar("cobranca_avulsa", f"{tmp}/cobranca_avulsa.db")
 if rc != 0: ok(False, f"teste cobranca_avulsa não rodou -> {out[-1500:]}")

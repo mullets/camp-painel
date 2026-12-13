@@ -14,6 +14,10 @@ acervo, ex. 2 mil reais, criar a cobrança para pagar com o Mercado Pago, e quer
 - CAMP-DOA-CONTRATO (contrato 1.25, site 1.34.0): "link do contrato para assinatura" opcional na criação. Com ele, "Enviar por e-mail" manda
   ANTES o e-mail do contrato (TR30, POST …/{id}/email-contrato) e depois o da cobrança (TR27): dois e-mails. Sem o TR30 (ou site antigo)
   nada sai. O TR30 de um mesmo link sai uma vez (reenviar a cobrança não repete o contrato).
+- CAMP-BOLETO (contrato 1.49, site 1.65.0, 13/12/2026; Rafael: "Sim, mas vencimento pra 2 dias"): "Gerar boleto" pede ao site
+  POST /painel/cobrancas/{id do site}/boleto {dias (cobrancas.boleto_dias, 2), enviar_email, pagador?}. O site gera o boleto no Mercado
+  Pago com a MESMA referência (a confirmação do pagamento é a de sempre) e manda o e-mail TR43. O painel guarda {id, url, linha, vence}
+  (coluna `boleto`) e mostra os erros do site como vieram (ex.: "Falta o CPF/CNPJ e o CEP de quem paga. Nada foi gerado."). O CPF não fica aqui.
 """
 from __future__ import annotations
 
@@ -59,6 +63,10 @@ VERSAO_SITE_CONTRATO = "1.34.0"
 RE_LINK = re.compile(r"^https?://[^\s/]+\.[^\s]+$", re.I)
 ONDE_TEMPLATE = "na administração do site, Apoios → Mercado Pago → E-mails pelo Sender (avise quem cuida do site)"
 MSG_SITE_ANTIGO = f"O site ainda não cria cobranças avulsas: avise quem cuida do site (plugin da CAMP {VERSAO_SITE} ou mais novo)."
+VERSAO_SITE_BOLETO = "1.65.0"   # CAMP-BOLETO (contrato 1.49)
+MSG_SITE_SEM_BOLETO = f"O site ainda não gera boleto: atualize o site (plugin da CAMP {VERSAO_SITE_BOLETO} ou mais novo)."
+TEMPLATE_BOLETO = ("TR43", "Boleto da cobrança")
+CODIGOS_BOLETO = {"camp_boleto_dados": 422, "camp_mp_recusou": 422, "camp_mp_falhou": 502}   # erros do site mostrados como vieram
 
 
 # ---------------------------------------------------------------- utilidades
@@ -188,10 +196,41 @@ def _aplicar_site(con, cid: int, x: dict, ator: str = "site") -> None:
             con.execute(f"UPDATE cobranca_avulsa SET {', '.join(c + '=?' for c in extra)} WHERE id=?", (*[v[c] for c in extra], cid))
         except Exception:  # noqa: BLE001  (banco sem a migração 271)
             pass
+    if isinstance(x.get("boleto"), dict):           # contrato 1.49 (OPCIONAL): o último boleto; null ou sem o campo não apaga o que há
+        _gravar_boleto(con, cid, x["boleto"])
     if velho and velho["situacao"] != v["situacao"] and not (velho["situacao"] == "sem_link" and v["situacao"] == "aberta"):   # link novo já tem o evento "link"
         _evento(con, cid, "situacao", ator, {"de": velho["situacao"], "para": v["situacao"]})
     if velho and v["mp_pagamento_id"] and velho["mp_pagamento_id"] != v["mp_pagamento_id"]:
         _evento(con, cid, "pago", ator, {"pagamento_mp": v["mp_pagamento_id"], "valor": v["valor_pago"], "liquido": v["valor_liquido"]})
+
+
+def _boleto_limpo(b) -> dict | None:
+    """{id, url, linha, vence} do site (contrato 1.49). Sem link ou sem linha: None."""
+    if not isinstance(b, dict):
+        return None
+    url, linha = _txt(b.get("url"), 500), _txt(b.get("linha"), 80)
+    if not (url or linha) or (url and not RE_LINK.match(url)):
+        return None
+    vence = _txt(b.get("vence"), 10)
+    return {"id": _txt(b.get("id"), 40), "url": url, "linha": linha, "vence": vence if re.fullmatch(r"\d{4}-\d{2}-\d{2}", vence) else ""}
+
+
+def _gravar_boleto(con, cid: int, b) -> dict | None:
+    bl = _boleto_limpo(b)
+    if bl:
+        try:
+            con.execute("UPDATE cobranca_avulsa SET boleto=? WHERE id=?", (json.dumps(bl, ensure_ascii=False), cid))
+        except Exception:  # noqa: BLE001  (banco sem a migração 280)
+            pass
+    return bl
+
+
+def boleto_dias(con) -> int:
+    """Quantos dias até o vencimento do boleto (cobrancas.boleto_dias, 2; entre 1 e 10, como o site aceita)."""
+    try:
+        return min(10, max(1, int(_cfg(con, "cobrancas.boleto_dias", "2"))))
+    except ValueError:
+        return 2
 
 
 def _gravar_site(con, x: dict) -> int:
@@ -312,7 +351,7 @@ def _linha(r) -> dict:
             "pago_em": r["pago_em"] or "", "valor_pago": r["valor_pago"], "valor_liquido": r["valor_liquido"], "tarifa": r["tarifa"],
             "meio": MEIOS.get(r["meio"] or "", r["meio"] or ""), "email_enviado_em": r["email_enviado_em"] or "",
             "contrato_link": _col(r, "contrato_link") or "", "contrato_email_link": _col(r, "contrato_email_link") or "",
-            "voucher": json.loads(_col(r, "voucher")) if _col(r, "voucher") else None, "link_codigo": _col(r, "link_codigo") or "",
+            "voucher": json.loads(_col(r, "voucher")) if _col(r, "voucher") else None, "boleto": json.loads(_col(r, "boleto")) if _col(r, "boleto") else None, "link_codigo": _col(r, "link_codigo") or "",
             "criado_em": r["criado_em"] or "", "criado_por": r["criado_por_nome"] or "", "cancelada_em": r["cancelada_em"] or ""}
 
 
@@ -499,6 +538,7 @@ def _detalhe(con, cid: int) -> dict:
     x["historico"] = [{"quando": e["quando"], "tipo": e["tipo"], "ator": e["ator"], "detalhe": json.loads(e["detalhe"] or "{}")}
                       for e in con.execute("SELECT quando, tipo, ator, detalhe FROM evento WHERE entidade='cobranca_avulsa' AND codigo=? ORDER BY id DESC LIMIT 100", (str(cid),))]
     x["mensagem"] = mensagem(x)
+    x["boleto_dias"] = boleto_dias(con)            # CAMP-BOLETO: o texto do botão ("vence em 2 dias")
     return x
 
 
@@ -748,6 +788,75 @@ def enviar_email(cid: int, u: dict = Depends(auth.exige("admin"))) -> dict:
         con.commit()
         registrar(logging.INFO, "cobranca_email", "Cobrança avulsa enviada pelo Sender", cobranca=cid, contrato=bool(contrato))
         return {"ok": True, "enviado": True, "template": TEMPLATE[0], "contrato_enviado": bool(contrato), "cobranca": _detalhe(con, cid)}
+    finally:
+        con.close()
+
+
+class PedidoBoleto(BaseModel):
+    enviar_email: bool = True
+    pagador: dict | None = None      # CPF/CNPJ e endereço, quando a cobrança não vem de uma doação de acervo (o site valida; nada fica aqui)
+
+
+_PAGADOR = ("documento", "cep", "logradouro", "numero", "complemento", "bairro", "cidade", "uf")
+
+
+def pedir_boleto(con, site_id: int, b: PedidoBoleto, ator: str, cid: int | None = None) -> dict:
+    """Pede ao site o boleto da cobrança `site_id` (contrato 1.49). Devolve {boleto, email_enviado, via, registro}. Erro = HTTPException
+    com o texto do site como veio (dados que faltam, recusa do Mercado Pago). Também serve à doação de acervo (a cobrança dela)."""
+    if not _tem_site(con):
+        raise HTTPException(409, "Falta a senha do site (Application Password) em Configurações")
+    dias = boleto_dias(con)
+    corpo = {"dias": dias, "enviar_email": bool(b.enviar_email)}
+    pag = {k: _txt(v, 120) for k, v in (b.pagador or {}).items() if k in _PAGADOR and _txt(v, 120)}
+    if pag:
+        corpo["pagador"] = pag
+    try:
+        resp = _wp().h.post(f"{ROTA}/{int(site_id)}/boleto", json=corpo)
+    except Exception as e:  # noqa: BLE001
+        registrar(logging.WARNING, "cobranca_boleto", "Pedir boleto ao site falhou", cobranca=cid or 0, erro=type(e).__name__)
+        raise HTTPException(502, "O site não respondeu agora: tente de novo em instantes") from e
+    d = _json(resp)
+    cod = str(d.get("code") or "")
+    if resp.status_code == 404 and cod in ("", "rest_no_route"):
+        raise HTTPException(409, MSG_SITE_SEM_BOLETO)
+    if resp.status_code >= 400:
+        if cod in CODIGOS_BOLETO:
+            msg = _txt(d.get("message"), 400) or "O site não gerou o boleto."
+            if cid:
+                _evento(con, cid, "boleto_falhou", ator, {"erro": cod, "faltando": [str(f)[:20] for f in ((d.get("data") or {}).get("faltando") or [])][:10]})
+                con.commit()
+            raise HTTPException(CODIGOS_BOLETO[cod], msg)
+        raise _erro_site(resp, "gerar o boleto")
+    bl = _boleto_limpo(d.get("boleto"))
+    if not bl:
+        raise HTTPException(502, "O site respondeu sem o boleto: tente de novo em instantes.")
+    reg = d.get("registro") if isinstance(d.get("registro"), dict) else None
+    if cid:
+        if reg:
+            _aplicar_site(con, cid, reg, ator)
+        _gravar_boleto(con, cid, bl)
+        _evento(con, cid, "boleto", ator, {"vence": bl["vence"], "boleto_mp": bl["id"], "dias": dias, "email": bool(d.get("email_enviado")), "via": _txt(d.get("via"), 20)})
+        if d.get("email_enviado"):
+            con.execute("UPDATE cobranca_avulsa SET email_enviado_em=datetime('now') WHERE id=?", (cid,))
+        con.commit()
+    registrar(logging.INFO, "cobranca_boleto", "Boleto gerado pelo site", cobranca=cid or 0, dias=dias, email=bool(d.get("email_enviado")))
+    return {"boleto": bl, "dias": dias, "email_pedido": bool(b.enviar_email), "email_enviado": bool(d.get("email_enviado")), "via": _txt(d.get("via"), 20), "registro": reg}
+
+
+@router.post("/{cid}/boleto")
+def gerar_boleto(cid: int, b: PedidoBoleto | None = None, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """CAMP-BOLETO: boleto pronto (vence em cobrancas.boleto_dias dias), com ou sem e-mail (TR43)."""
+    con = connect()
+    try:
+        r = _um(con, cid)
+        sit = situacao_efetiva(r)
+        if sit in ("paga", "estornada", "cancelada"):
+            raise HTTPException(409, f"Esta cobrança está {SITUACOES[sit].lower()}: não dá para gerar boleto")
+        if not r["site_id"]:
+            raise HTTPException(409, "Esta cobrança ainda não existe no site: use Gerar novo link antes")
+        out = pedir_boleto(con, int(r["site_id"]), b or PedidoBoleto(), u["email"], cid)
+        out.pop("registro", None)
+        return {**out, "cobranca": _detalhe(con, cid)}
     finally:
         con.close()
 

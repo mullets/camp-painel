@@ -93,7 +93,8 @@ AVISO_TEXTOS = {
     "arquivada": "Arquivamos a sua proposta de doação. Se quiser retomar a conversa, é só responder este e-mail.",
 }
 AVISO_PADRAO = ["info", "visita", "aprovada", "nao_aprovada", "paga", "recebido"]   # marcadas por padrão (arquivada fica desmarcada)
-TPL = {"contrato_assinatura": ("TR30", "Contrato para assinatura"), "cobranca_avulsa": ("TR27", "Cobrança avulsa"), "doacao_andamento": ("TR31", "Andamento da doação")}
+TPL = {"contrato_assinatura": ("TR30", "Contrato para assinatura"), "cobranca_avulsa": ("TR27", "Cobrança avulsa"), "doacao_andamento": ("TR31", "Andamento da doação"),
+       "cobranca_boleto": ("TR43", "Boleto da cobrança")}
 ONDE_TEMPLATE = "em E-mails → Modelos do Sender"
 VERSAO_CONTRATO_SITE = "1.34.0"
 MSG_SITE_SEM_CONTRATO = f"O site ainda não manda o contrato para assinatura: avise quem cuida do site (plugin da CAMP {VERSAO_CONTRATO_SITE} ou mais novo). Nada foi enviado."
@@ -545,6 +546,9 @@ def _completo(con, sid: int) -> dict:
     x["emails"] = _historico_emails(con, sid)
     x["autentique"] = _aut_info(con, sid)
     x["fundo_vinculo"] = vinculo_fundo(con, sid)     # CAMP-DOA-FUNDO (campo novo, opcional)
+    x["boleto"] = _boleto_da_cobranca(con, x)        # CAMP-BOLETO (campo novo, opcional): o último boleto da cobrança da doação
+    from .cobrancas import boleto_dias
+    x["boleto_dias"] = boleto_dias(con)
     from . import doacoes_central                   # CAMP-DOA-CENTRAL: linha de etapas, tarefas, arquivos, histórico único (campos novos)
     x.update(doacoes_central.extras(con, x))
     # CAMP-DOA-AMIGO (contrato 1.30): o Amigo que a doação deu, no painel (para o link), e a situação (ativo · aguarda_pagamento · falta)
@@ -1163,6 +1167,52 @@ def texto_contrato(con, sid: int, notas: bool = False) -> str:
         out += _bloco("NOTAS INTERNAS", [" · ".join(x for x in (str(n.get("em") or ""), str(n.get("quem") or "")) if x) + ": " + str(n["texto"]).strip()
                                           if (n.get("em") or n.get("quem")) else str(n["texto"]).strip() for n in ns])
     return "\n".join(l for i, l in enumerate(out) if l or (i and out[i - 1])).strip() + "\n"
+
+
+def _cob_site_id(x: dict) -> int:
+    cob = x.get("cobranca") if isinstance(x.get("cobranca"), dict) else None
+    try:
+        return int((cob or {}).get("id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _boleto_da_cobranca(con, x: dict) -> dict | None:
+    sid = _cob_site_id(x)
+    if not sid:
+        return None
+    try:
+        r = con.execute("SELECT boleto FROM cobranca_avulsa WHERE site_id=?", (sid,)).fetchone()
+    except Exception:  # noqa: BLE001  (banco sem a migração 280)
+        return None
+    return json.loads(r["boleto"]) if r and r["boleto"] else None
+
+
+@router.post("/{sid}/boleto")
+def gerar_boleto(sid: int, b: dict | None = None, u: dict = Depends(auth.exige("admin"))) -> dict:
+    """CAMP-BOLETO (contrato 1.49): boleto da cobrança desta doação. CPF/CNPJ e endereço o site tira da própria doação."""
+    from . import cobrancas
+    con = connect()
+    try:
+        x = _completo(con, sid)
+        csid = _cob_site_id(x)
+        if not csid:
+            raise HTTPException(409, "Esta doação ainda não tem cobrança: use Gerar cobrança antes")
+        if ((x.get("cobranca") or {}).get("situacao") or "") in ("paga", "estornada", "cancelada"):
+            raise HTTPException(409, "A cobrança desta doação não está em aberto: não dá para gerar boleto")
+        pb = cobrancas.PedidoBoleto(enviar_email=bool((b or {}).get("enviar_email", True)))
+        linha = con.execute("SELECT id FROM cobranca_avulsa WHERE site_id=?", (csid,)).fetchone()
+        out = cobrancas.pedir_boleto(con, csid, pb, (u or {}).get("email") or "painel", linha["id"] if linha else None)
+        out.pop("registro", None)
+        if out.get("email_enviado"):
+            _evento_email(con, sid, "cobranca_boleto", True, (u or {}).get("email") or "painel", {"canal": "sender" if out.get("via") == "sender" else "simples"})
+            con.commit()
+        y = _completo(con, sid)
+        y["boleto"] = out["boleto"]
+        y["boleto_resultado"] = out
+        return y
+    finally:
+        con.close()
 
 
 @router.get("/{sid}/texto")
