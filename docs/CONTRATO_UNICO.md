@@ -4,7 +4,7 @@ Este é o ponto de entrada de TODOS os contratos entre os sistemas CAMP. Cada re
 Regra de ouro: **mudou um campo, subiu a versão do contrato e atualizou os exemplos no mesmo commit.** Campo novo é sempre OPCIONAL
 (a versão antiga do outro lado precisa continuar funcionando). Detalhes que ainda não foram promovidos para cá continuam nos documentos citados.
 
-Versão deste documento: **1.47 (12/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
+Versão deste documento: **1.48 (13/12/2026)**. Contrato CV2 ↔ painel: **2.9** (`backend/app/contrato.py`).
 Board oficial para tickets transversais: **"Camp todos sistemas"** (Trello). Os boards "CAMP Vision 2", "CAMP Estações" e "CAMP Acervos — Painel" são históricos.
 
 ## 1. Mapa dos sistemas
@@ -397,6 +397,7 @@ Autenticação: Application Password do WordPress (painel → site). Rotas do si
   - LGPD (`/painel/pessoa/apagar` e retenção) anonimiza também estes pedidos (identificação "(apagado)").
   - Lado do painel: busca a cada `servicos.coleta_min` (10; 0 desliga) na rotina única de sincronização e em "Sincronizar agora"; confirma só depois de gravar; site sem a rota (404) = aviso, sem erro. Etapa, responsável e notas ficam só no painel. Anexos buscados no site quando alguém abre, sem cópia. Tela Serviços institucionais (admin e master) e "Pedidos novos do site" em Precisa de você (Casas para produções e Serviços institucionais).
 - **NOVO 1.47** (Serviços: "não sei qual serviço escolher", 12/12/2026; OPCIONAL). `servico` pode vir `"orientacao"` (servico_nome "Não sei qual serviço escolher (quero orientação)", sem `extras`). O painel aceita esse valor e qualquer outro desconhecido, mostrando o `servico_nome` que o site mandar.
+- **NOVO 1.48** (Serviços: "Digitalização de acervos", 13/12/2026; site 1.64.0; OPCIONAL). `servico` pode vir `"digitalizacao-de-acervos"` (servico_nome "Digitalização de acervos"; `extras`: `materiais`, `volume`). O formulário passa a ficar em `/servicos/fale-com-a-equipe/` (a antiga `/servicos/solicitar-proposta/` responde 301). As rotas `/painel/servicos/*` não mudam. O painel lista o serviço novo no filtro e mostra os `extras` como vierem.
 
 ## 7. Versionamento e exemplos
 

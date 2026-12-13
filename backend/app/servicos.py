@@ -41,6 +41,7 @@ ABERTAS = ("novo", "em_conversa", "proposta_enviada")
 SERVICOS = {"memoria-empresarial": "Memória empresarial", "inteligencia-historica-imobiliaria": "Inteligência histórica imobiliária",
             "arte-e-exposicoes-corporativas": "Arte e exposições corporativas",
             "projetos-editoriais-e-comemorativos": "Projetos editoriais e comemorativos", "gestao-patrimonial": "Gestão patrimonial",
+            "digitalizacao-de-acervos": "Digitalização de acervos",   # contrato 1.48 (extras: materiais, volume)
             "outros": "Outros", "orientacao": "Não sei qual serviço escolher (quero orientação)"}   # orientacao: contrato 1.47
 INVESTIMENTO = {"ate-10": "Até R$ 10 mil", "10-30": "R$ 10 mil a R$ 30 mil", "30-75": "R$ 30 mil a R$ 75 mil", "acima-75": "Acima de R$ 75 mil",
                 "": "Não informado"}
