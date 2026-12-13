@@ -22144,6 +22144,9 @@ def filho(modo):
         op = TestClient(app, raise_server_exceptions=False); op.post("/api/auth/login", json={"email": "op@camp.arq.br", "senha": "senha-longa-12345"})
         ver("operador não vê pedidos nem anexos (403)", all(r_.status_code == 403 for r_ in (op.get("/api/servicos"), op.get("/api/servicos/pedidos/1"), op.post("/api/servicos/pedidos/1", json={"nota": "x"}), op.get("/api/servicos/pedidos/3/anexo/0"))))
         x = TestClient(app, raise_server_exceptions=False); x.post("/api/auth/login", json={"email": "adm@camp.arq.br", "senha": "senha-longa-12345"})
+        r_d = x.get("/api/servicos?servico=digitalizacao-de-acervos")
+        ver("1.48: 'Digitalização de acervos' na lista de serviços e o filtro dele não devolve os outros", r_d.status_code == 200
+            and r_d.json()["servicos"].get("digitalizacao-de-acervos") == "Digitalização de acervos" and r_d.json()["itens"] == [], r_d.text[:200])
         r_ = x.get("/api/servicos?servico=orientacao")
         ver("tela: filtro por serviço, etapas, serviços e estado da busca", r_.status_code == 200 and [i["id"] for i in r_.json()["itens"]] == [103] and "proposta_enviada" in r_.json()["etapas"] and "site" in r_.json(), r_.text[:300])
         m_ = x.post("/api/servicos/pedidos/2", json={"etapa": "proposta_enviada", "nota": "Mandei a proposta", "responsavel": "Equipe"})
